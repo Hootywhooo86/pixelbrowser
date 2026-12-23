@@ -80,7 +80,7 @@ function finished(item) {
   if (!item.private) shareWithPhone(item).catch(() => {})
 }
 
-async function shareWithPhone(item) {
+export async function shareWithPhone(item) {
   if (await copyToFolder(item).catch(() => false)) return
   if (setting('phoneDownloads') === false) return
   const shared = await publish(item)

@@ -87,4 +87,4 @@ N32='newtab private star bookmarks share find reader translate later history hid
 N24='''back forward reload close search mic menu shield lock plus star later home find share downloads
  bookmarks bitter settings notes panic key print pdf site sync globe'''.split()+[
  'shield-off','unlock','stop','tabs','trophy','pin','edit','trash','copy','check','more','send','eye','undo','up','down',
- 'folder','update','warning','info','play','expand','command','clip','tv','twofa','package-check','refresh-list']
+ 'folder','update','warning','info','play','expand','command','clip','tv','twofa','package-check','refresh-list','devices','routines']

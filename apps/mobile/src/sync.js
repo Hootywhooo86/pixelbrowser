@@ -40,8 +40,13 @@ export async function joinChain(server, code) {
   await startChain(server, normalizeSyncCode(code))
 }
 
+// Things to finish while the sync code still works (device-link.js signs off).
+const leaving = new Set()
+export const beforeLeave = (fn) => leaving.add(fn)
+
 export async function leaveChain({ wipe = false } = {}) {
   await running
+  for (const fn of leaving) await fn()
   if (wipe) await (await client()).wipe().catch(() => {})
   await setSecret('syncCode', '')
   update((s) => Object.assign(s.sync, { enabled: false, cursor: 0, lastPushedAt: 0 }))

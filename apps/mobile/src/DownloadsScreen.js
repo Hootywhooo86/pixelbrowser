@@ -24,10 +24,10 @@ const run = (fn) => fn().catch((e) => Alert.alert("Couldn't do that", String(e?.
  * The downloads list. Inside Settings it's part of the page's scroll view;
  * on its own (Menu → Downloads) pass `scroll` so it scrolls and has padding.
  */
-export default function DownloadsScreen({ scroll = false, bottomInset = 0 }) {
+export default function DownloadsScreen({ scroll = false, bottomInset = 0, onSend }) {
   const body = (
     <>
-      <DownloadsList />
+      <DownloadsList onSend={onSend} />
       <TroubleshootLog />
     </>
   )
@@ -58,7 +58,7 @@ function TroubleshootLog() {
   )
 }
 
-function DownloadsList() {
+function DownloadsList({ onSend }) {
   const list = useDownloads()
   if (!list.length) return <Empty title="No downloads yet">Tap a file link on a web page (a shipping label PDF, an APK, a ZIP) and it's saved here. PDFs open in the viewer.</Empty>
   return (
@@ -85,6 +85,7 @@ function DownloadsList() {
                 {pdf && <PButton small icon="print" label="Print" onPress={() => run(() => printDownload(d))} />}
                 <PButton small hot={!pdf} label={pdf ? 'Open with' : 'Open'} onPress={() => run(() => openDownload(d))} />
                 <PButton small icon="share" label="Share" onPress={() => run(() => shareDownload(d))} />
+                {onSend && <PButton small icon="send" label="Send to device" onPress={() => onSend(d)} />}
                 {Platform.OS === 'android' && !d.shared && <PButton small icon="downloads" label="Save to phone" onPress={() => run(async () => (await saveToPhone(d)) && Alert.alert('Saved', `${d.filename} is saved on your phone.`))} />}
               </View>
             )}

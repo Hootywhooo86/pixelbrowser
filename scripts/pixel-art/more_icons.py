@@ -37,6 +37,12 @@ def up(o): o.P(o.pg((16,7),(28,19),(24,24),(16,16),(8,24),(4,19)),'steel',3,6)
 def down(o): o.P(o.pg((16,25),(28,13),(24,8),(16,16),(8,8),(4,13)),'steel',3,6)
 def folder(o): o.P(o.pg((3,6),(13,6),(16,9),(28,9),(28,26),(3,26)),'amber',1,3); o.P(o.rr(3,12,28,27,1),'amber',2,5)
 def update(o): o.P(o.pg((16,2),(27,14),(20,14),(20,22),(11,22),(11,14),(4,14)),'leaf',2,5); o.P(o.rr(11,25,20,28,0),'leaf',2,5)
+def devices(o):
+    o.P(o.rr(2,5,23,20),'steel',1,4); o.P(o.rr(5,8,20,17,0),'sky',1,4,rim=False); o.P(o.rr(1,20,24,24,1),'steel',2,5)
+    o.P(o.rr(18,11,30,29,2),'violet',2,5); o.P(o.rr(21,14,27,24,0),'teal',2,4,rim=False); flat(o,o.rr(23,25.5,25,27,0),'amber',5)
+def routines(o):
+    o.P(o.X(o.ring(3,3,28,28,5),o.pg((16,16),(32,4),(32,15))),'violet',2,5); o.P(o.pg((20,13),(31,13),(26,3)),'violet',3,5)
+    o.P(o.pg((12,9),(23,16),(12,23)),'amber',2,5)
 def warning(o): o.P(o.pg((16,3),(30,27),(2,27)),'amber',2,4); flat(o,o.U(o.rr(14.5,11,17,19,0),o.rr(14.5,21.5,17,24,0)),'amber',0)
 def info(o): o.P(o.el(3,3,28,28),'sky',1,4,round_=True); flat(o,o.U(o.rr(14,8,17,11,0),o.rr(14,14,17,23,0)),'sky',6)
 def play(o): o.P(o.pg((8,4),(27,16),(8,28)),'teal',2,5)
@@ -112,4 +118,4 @@ def hourglass(o): o.P(o.rr(6,3,25,6,0),'amber',2,5); o.P(o.rr(6,26,25,29,0),'amb
 def link(o): o.P(o.ring(2,11,17,22,4),'steel',3,6); o.P(o.ring(14,11,29,22,4),'teal',2,5)
 MORE={
  'shield-off':shield_off,'unlock':unlock,'stop':stop,'tabs':tabs,'trophy':trophy,'pin':pin,'edit':edit,'trash':trash,'copy':copy,'check':check,'more':more,'send':send,'eye':eye,'undo':undo,'up':up,'down':down,'folder':folder,'update':update,'warning':warning,'info':info,'play':play,'expand':expand,'command':command,'clip':clip,'tv':tv,'twofa':twofa,'package-check':package_check,'refresh-list':refresh_list,
- 'import':imports,'backup':backup,'keycheck':keycheck,'readinglist':readinglist,'alias':alias,'people':people,'umbrella':umbrella,'laptop':laptop,'account':account,'balloon':balloon,'report':report,'bell':bell,'flag':flag,'textsize':textsize,'autofill':autofill,'card':card,'mailbox':mailbox,'briefcase':briefcase,'bug':bug,'database':database,'log':scroll,'spaces':spaces,'coin':coin,'phone':phone,'scan':scan,'addhome':addhome,'takeover':takeover,'headphones':headphones,'onion':onion,'moon':moon,'cookie':cookie,'fingerprint':fingerprint,'speaker':speaker,'hourglass':hourglass,'link':link}
+ 'import':imports,'backup':backup,'keycheck':keycheck,'readinglist':readinglist,'alias':alias,'people':people,'umbrella':umbrella,'laptop':laptop,'account':account,'balloon':balloon,'report':report,'bell':bell,'flag':flag,'textsize':textsize,'autofill':autofill,'card':card,'mailbox':mailbox,'briefcase':briefcase,'bug':bug,'database':database,'log':scroll,'spaces':spaces,'coin':coin,'phone':phone,'scan':scan,'addhome':addhome,'takeover':takeover,'headphones':headphones,'onion':onion,'moon':moon,'cookie':cookie,'fingerprint':fingerprint,'speaker':speaker,'hourglass':hourglass,'link':link,'devices':devices,'routines':routines}

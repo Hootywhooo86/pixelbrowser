@@ -3,6 +3,7 @@
 
 import { PROVIDERS, resolveProvider, providerProblem, runAssistant, historySize, capStatus, addSpend } from '@pixelbrowser/ai-core'
 import { getState, update, getSecret, setSecret, putRecord, memory } from './store'
+import { routineRunOptions } from './routines'
 
 const MAX_HISTORY_CHARS = 400_000
 const LOG_LIMIT = 500
@@ -112,11 +113,20 @@ export function setAIEnabled(on) {
 }
 
 /** Run one question. onEvent receives the same events as desktop. */
-export async function ask({ browser, input, mode, tabIds, search = false, includePage = true, video = false, documents, onEvent }) {
+export async function ask({ browser, input, mode, tabIds, search = false, includePage = true, video = false, documents, routine, onEvent }) {
   if (!getState().aiEnabled) return onEvent({ type: 'error', message: 'AI is off. Turn on the AI slider to use Bitter.' })
+  let strict = null
+  if (routine) {
+    try {
+      strict = routineRunOptions(routine, browser)
+    } catch (err) {
+      return onEvent({ type: 'error', message: err.message })
+    }
+    if (!strict) return // this tap already ran
+  }
   if (session.abort) session.stop()
   const provider = await currentProvider()
-  onEvent({ type: 'user', text: input, mode })
+  onEvent({ type: 'user', text: routine ? `Run “${routine.name}”` : input, mode: routine ? 'agent' : mode })
   const problem = providerProblem(provider)
   if (problem) return onEvent({ type: 'error', message: problem, openSettings: true })
   // Each Space has its own chat (and its own memory).
@@ -152,6 +162,7 @@ export async function ask({ browser, input, mode, tabIds, search = false, includ
         add: async (f) => memory.add(f),
         remove: async (f) => memory.remove(f),
       },
+      ...strict, // routines: strict policy, no history, memory, search or page
       signal: controller.signal,
       onEvent: (e) => {
         if (e.type === 'log') addLog({ kind: e.kind, text: e.text, site: e.site, runId })
@@ -164,9 +175,9 @@ export async function ask({ browser, input, mode, tabIds, search = false, includ
           onEvent({ type: 'confirm', id, kind: req.kind, reason: req.reason, url: req.url })
         }),
     })
-    session.history = history
+    if (!routine) session.history = history
   } catch (err) {
-    if (err.history) session.history = err.history
+    if (err.history && !routine) session.history = err.history
     const msg = String(err?.message || err)
     onEvent({ type: 'error', message: /401|invalid.*key/i.test(msg) ? `${provider.label} rejected the API key. Check it in Settings.` : msg.slice(0, 400) })
   } finally {

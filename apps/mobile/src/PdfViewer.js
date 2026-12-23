@@ -92,7 +92,7 @@ export const VIEWER_HTML = `<!doctype html><html><head>
 <script src="${PDFJS}/pdf.min.js" onload="start()" onerror="fail('Showing PDFs needs an internet connection the first time. You can still Print, Save or Open with another app.')"></script>
 </body></html>`
 
-export default function PdfViewer({ item, visible, onClose, onAskPdf }) {
+export default function PdfViewer({ item, visible, onClose, onAskPdf, onSend }) {
   const insets = useSafeAreaInsets()
   const view = useRef(null)
   const [pages, setPages] = useState(0)
@@ -169,6 +169,7 @@ export default function PdfViewer({ item, visible, onClose, onAskPdf }) {
           {onAskPdf && <PButton small icon="bitter" label="Ask Bitter" onPress={() => view.current?.injectJavaScript('window.__pdfText && window.__pdfText();true;')} />}
           <PButton small label="Save" onPress={run(async () => (await saveDownloadCopy(item)) && Alert.alert('Saved', `${item.filename} was saved.`))} />
           <PButton small icon="share" label="Share" onPress={run(() => shareDownload(item))} />
+          {onSend && <PButton small icon="send" label="Send to device" onPress={() => onSend(item)} />}
           <PButton small label="Open with" onPress={run(() => openDownload(item))} />
         </ScrollView>
         {presetOpen && (

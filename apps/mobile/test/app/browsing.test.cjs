@@ -409,3 +409,32 @@ test('the shipping desk opens from the menu', async () => {
   await app.press('Shipping desk')
   assert.ok(/Open today's labels/.test(app.text()))
 })
+
+test('routines: write one, run it, and Bitter gets it once', async () => {
+  const { getState } = app.store
+  await app.event('onOpenTab', { url: A, private: false })
+  await app.act(async () => app.store.update((s) => (s.aiEnabled = true)))
+  await app.press('Menu')
+  await app.press('Routines')
+  await app.press(/^New routine$/)
+  const field = (re) => app.root.findAll((n) => typeof n.props.onChangeText === 'function' && re.test(n.props.accessibilityLabel || n.props.placeholder || ''))[0]
+  await app.act(async () => field(/^Name$/).props.onChangeText('Print labels'))
+  await app.act(async () => field(/^What should Bitter do/).props.onChangeText('Open the newest order and show me its label.'))
+  await app.press('Save')
+  assert.equal(getState().routines?.[0]?.name, 'Print labels')
+  await app.press('Run Print labels')
+  await app.flush(100)
+  assert.ok(/Run .Print labels/.test(app.text()))
+  assert.ok(!app.has('Run Print labels'), 'the Routines screen is closed')
+})
+
+test('Devices and Send to device open, and say what to do without sync', async () => {
+  await app.press('Menu')
+  await app.press('Send to device')
+  assert.ok(/Send this tab to/.test(app.text()))
+  assert.ok(/Turn on sync/.test(app.text()))
+  await app.press('Cancel')
+  await app.press('Menu')
+  await app.press('Devices')
+  assert.ok(/Pick up where you left off/.test(app.text()))
+})

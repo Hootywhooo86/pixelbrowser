@@ -9,6 +9,7 @@ import { WebView } from 'react-native-webview'
 import { WEB_APPS, EXTRACT_PAGE, isYouTubeWatch } from '@pixelbrowser/ai-core'
 import { ask, session, answerConfirm } from './ai'
 import { useStore } from './store'
+import { runSince, draftFromRunId } from './routines'
 import { track } from './quests'
 import { IconButton, PButton, PText } from './ui'
 import { Chip } from './ScreenFrame'
@@ -42,7 +43,7 @@ const SUGGEST = {
   agent: ['Search this site for pixel art lamps and open the top result.', 'Go through the results and tell me the 3 cheapest.'],
 }
 
-export default function AIPanel({ browser, visible, side = false, request, onClose, onOpenSettings, onAgent, onStep, openUrl }) {
+export default function AIPanel({ browser, visible, side = false, request, onClose, onOpenSettings, onAgent, onStep, openUrl, onSaveRoutine }) {
   const provider = useStore((s) => s.ai.provider)
   const space = useStore((s) => s.activeSpace)
   const spaceName = useStore((s) => (s.spaces || []).find((x) => x.id === s.activeSpace)?.name)
@@ -108,7 +109,11 @@ export default function AIPanel({ browser, visible, side = false, request, onClo
     if (!q) return
     setInput('')
     setView('chat')
-    ask({ browser, input: q, mode: extra.mode || mode, tabIds: picked.length ? picked : undefined, includePage, ...extra, onEvent })
+    const started = Date.now()
+    ask({ browser, input: q, mode: extra.mode || mode, tabIds: picked.length ? picked : undefined, includePage, ...extra, onEvent }).then(() => {
+      const runId = !extra.routine && (extra.mode || mode) === 'agent' && runSince(started)
+      if (runId) setItems((x) => [...x, { kind: 'save-routine', runId, request: q }])
+    })
   }
 
   // Questions typed in the address bar arrive here.
@@ -116,7 +121,7 @@ export default function AIPanel({ browser, visible, side = false, request, onClo
     if (!request) return
     // "Let Bitter take over" switches to Agent mode and waits for the task.
     if (request.mode === 'agent' && !request.input) return setMode('agent')
-    send(request.input, { search: request.search, includePage: request.includePage, video: request.video, documents: request.documents, mode: request.mode || 'ask' })
+    send(request.input, { search: request.search, includePage: request.includePage, video: request.video, documents: request.documents, routine: request.routine, mode: request.mode || 'ask' })
   }, [request?.nonce])
 
   // Each Space has its own chat.
@@ -225,7 +230,7 @@ export default function AIPanel({ browser, visible, side = false, request, onClo
               </View>
             )}
             {items.map((item, i) => (
-              <Item key={i} item={item} onAnswer={answer} onLink={openUrl} onTab={selectTab} onOpenSettings={onOpenSettings} />
+              <Item key={i} item={item} onAnswer={answer} onLink={openUrl} onTab={selectTab} onOpenSettings={onOpenSettings} onSaveRoutine={(i) => onSaveRoutine?.(draftFromRunId(i.runId, i.request))} />
             ))}
           </ScrollView>
           {!!status && (
@@ -307,8 +312,10 @@ function Sources({ sources, onLink, onTab }) {
   )
 }
 
-function Item({ item, onAnswer, onLink, onTab, onOpenSettings }) {
+function Item({ item, onAnswer, onLink, onTab, onOpenSettings, onSaveRoutine }) {
   switch (item.kind) {
+    case 'save-routine':
+      return <PButton icon="plus" label="Save as routine" onPress={() => onSaveRoutine(item)} style={{ alignSelf: 'flex-start' }} />
     case 'user':
       return (
         <PixelFrame variant="primary" style={st.user}>

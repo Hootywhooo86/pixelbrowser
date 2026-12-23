@@ -41,6 +41,9 @@ import { emit } from './src/events'
 import { initShields, useShieldsScript, siteScript, isBlocked, handleShieldsMessage, useBlockedCount, notePageLoaded, siteShieldsOn } from './src/shields'
 import { initPhishing, isDangerous, allowOnce } from './src/phishing'
 import AIPanel from './src/AIPanel'
+import RoutinesScreen from './src/RoutinesScreen'
+import { SendSheet, ReceivedBar, DevicesScreen, canSend } from './src/SendToDevice'
+import { startDeviceLink } from './src/device-link'
 import SettingsScreen from './src/SettingsScreen'
 import TabsScreen from './src/TabsScreen'
 import DownloadsScreen from './src/DownloadsScreen'
@@ -252,6 +255,7 @@ export default function App() {
     loadStore().then(() => {
       setReady(true)
       startSync()
+      startDeviceLink()
       startPasswordSync()
       clearPrivateData() // private tabs from last time are forgotten
       setTimeout(warmSuggestions, 3000)
@@ -319,6 +323,8 @@ function Browser() {
   const [trackOffer, setTrackOffer] = useState(null) // { tabId, found }
   const [updating, setUpdating] = useState(null) // update download progress 0–1
   const [tool, setTool] = useState(null) // which tool screen is open (import, backup, packages…)
+  const [sendItem, setSendItem] = useState(null) // { tab } or { file } for the Send to… sheet
+  const [routineDraft, setRoutineDraft] = useState(null)
   const [mediaOpen, setMediaOpen] = useState(false)
   const [pip, setPip] = useState(false)
   const mediaTab = useRef(null)
@@ -994,17 +1000,21 @@ function Browser() {
   }
 
 
+  // When each tab was last looked at, for "Pick up where you left off".
+  const usedAt = useRef({})
+  useEffect(() => void (usedAt.current[activeId] = Date.now()), [activeId, active?.url])
+
   // Share open (non-private) tabs with your other devices, encrypted.
   useEffect(() => {
     const t = setTimeout(() => {
       const s = getState()
       putRecord('tabs', s.deviceId, {
         deviceName: s.deviceName,
-        tabs: tabs.filter((x) => !x.private && /^https?:/.test(x.url)).map((x) => ({ title: x.title, url: x.url, space: x.space || 'personal', pinned: !!x.pinned })),
+        tabs: tabs.filter((x) => !x.private && /^https?:/.test(x.url)).map((x) => ({ title: x.title, url: x.url, space: x.space || 'personal', pinned: !!x.pinned, at: usedAt.current[x.id] || 0 })),
       })
     }, 3000)
     return () => clearTimeout(t)
-  }, [tabs.map((t) => t.url).join('|')])
+  }, [tabs.map((t) => t.url).join('|'), activeId])
 
   const go = (text) => {
     setEditing(false)
@@ -1195,6 +1205,13 @@ function Browser() {
     setTimeout(() => reloadTab(active.id), 50)
   }
 
+  // One full-screen page closes before the Send to… sheet opens over the browser.
+  const sendFile = (d) => {
+    setPdf(null)
+    setDownloadsOpen(false)
+    setTimeout(() => setSendItem({ file: { path: d.path, filename: d.filename } }), 250)
+  }
+
   // Suggestions under the address bar.
   const suggestTabs = useMemo(
     () => tabs.filter((t) => !!t.private === !!active.private && /^https?:/i.test(t.url || '')).map((t) => ({ id: t.id, url: t.url, title: t.title, private: t.private })),
@@ -1232,6 +1249,9 @@ function Browser() {
       takeOver,
       packages: () => setTool('packages'),
       shipping: () => setTool('shipping'),
+      devices: () => setTool('devices'),
+      sendTab: () => canSend(active) && setSendItem({ tab: active }),
+      routines: () => aiEnabled && !isKidsMode() && setTool('routines'),
       notes: () => setTool('notes'),
       readingList: () => setTool('reading'),
       bookmarks: () => setBookmarksOpen(true),
@@ -1620,6 +1640,7 @@ function Browser() {
         { id: 'reader', label: 'Reader', icon: 'reader', onPress: openReader },
         { id: 'translate', label: 'Translate', icon: 'translate', onPress: translatePage },
         { id: 'later', label: 'Read later', icon: 'later', onPress: readLater },
+        canSend(active) && { id: 'send', label: 'Send to device', icon: 'send', onPress: () => setSendItem({ tab: active }) },
         { id: 'desktop', label: 'Desktop site', icon: 'desktop', active: !!getSite(active.url).desktop, onPress: toggleDesktop },
         { id: 'site', label: 'This site', icon: 'site', onPress: () => setSiteSheet(true) },
         !isPrivate && { id: 'pin', label: active.pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin', active: !!active.pinned, onPress: () => togglePin(active.id) },
@@ -1645,6 +1666,7 @@ function Browser() {
         { id: 'reading', label: 'Reading list', icon: 'readinglist', onPress: () => setTool('reading') },
         { id: 'notes', label: 'Notes', icon: 'notes', onPress: () => setTool('notes') },
         { id: 'packages', label: 'Packages', icon: 'packages', onPress: () => setTool('packages') },
+        { id: 'devices', label: 'Devices', icon: 'devices', onPress: () => setTool('devices') },
         { id: 'shipping', label: 'Shipping desk', icon: 'print', onPress: () => setTool('shipping') },
         { id: 'reopen', label: 'Reopen tab', icon: 'undo', onPress: reopenClosed },
         { id: 'scan', label: 'Scan QR', icon: 'scan', onPress: () => setQr('scan') },
@@ -1654,6 +1676,7 @@ function Browser() {
       title: 'Bit Browser',
       items: [
         aiEnabled && !isKidsMode() && { id: 'takeover', label: 'Bitter drives', icon: 'takeover', onPress: takeOver },
+        aiEnabled && !isKidsMode() && { id: 'routines', label: 'Routines', icon: 'routines', onPress: () => setTool('routines') },
         { id: 'ai', label: aiEnabled ? 'AI is on' : 'AI is off', icon: 'bitter', active: aiEnabled, onPress: () => toggleAI(!aiEnabled) },
         { id: 'settings', label: 'Settings', icon: 'settings', onPress: () => setSettingsOpen(true) },
         { id: 'panic', label: 'Panic', icon: 'panic', tone: 'danger', onPress: panic },
@@ -1724,6 +1747,7 @@ function Browser() {
           <Banner {...offer} />
         </View>
       )}
+      {!fullscreen && !locked && !kids.locked && <ReceivedBar topInset={onHome && !barShown ? insets.top : 0} openTab={openTab} browser={browser} onSaved={(d) => toast(`Saved ${d.filename} to Downloads`)} onError={(m) => Alert.alert('Devices', m)} />}
       {!fullscreen && (
         <FindBar
           visible={!!find}
@@ -1820,6 +1844,7 @@ function Browser() {
             }}
             onStep={(s) => setAgentSteps((x) => [...x.slice(-20), s])}
             openUrl={openUrl}
+            onSaveRoutine={(d) => d && (setRoutineDraft(d), setTool('routines'))}
           />
         )}
       </View>
@@ -1838,6 +1863,7 @@ function Browser() {
             }}
             onStep={(s) => setAgentSteps((x) => [...x.slice(-20), s])}
             openUrl={openUrl}
+            onSaveRoutine={(d) => d && (setRoutineDraft(d), setTool('routines'))}
           />
         </View>
       )}
@@ -1877,7 +1903,7 @@ function Browser() {
       <Screen open={downloadsOpen}>
         {() => (
           <FullPage visible={downloadsOpen} title="Downloads" onClose={() => setDownloadsOpen(false)}>
-            <DownloadsScreen />
+            <DownloadsScreen onSend={sendFile} />
           </FullPage>
         )}
       </Screen>
@@ -1935,6 +1961,7 @@ function Browser() {
             item={pdf}
             visible={!!pdf}
             onClose={() => setPdf(null)}
+            onSend={sendFile}
             onAskPdf={({ title, text }) => {
               setPdf(null)
               setAiOpen(true)
@@ -1980,6 +2007,24 @@ function Browser() {
           />
         )}
       </Screen>
+      <Screen open={tool === 'routines'}>
+        {() => (
+          <RoutinesScreen
+            visible={tool === 'routines'}
+            draft={routineDraft}
+            browser={browser}
+            onClose={() => (setTool(null), setRoutineDraft(null))}
+            onRun={(request) => {
+              setTool(null)
+              setRoutineDraft(null)
+              setAiOpen(true)
+              setAiRequest(request)
+            }}
+          />
+        )}
+      </Screen>
+      <Screen open={tool === 'devices'}>{() => <DevicesScreen visible={tool === 'devices'} onClose={() => setTool(null)} openTab={openTab} browser={browser} />}</Screen>
+      <SendSheet item={sendItem} browser={browser} onClose={() => setSendItem(null)} onDone={(m) => m && toast(m)} />
       <Screen open={tool === 'shipping'}>
         {() => (
           <ShippingDeskScreen
