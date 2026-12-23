@@ -76,7 +76,7 @@ export default function MenuSheet({ visible, onClose, sections = [], onNewTab, o
 }
 
 const st = StyleSheet.create({
-  scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(7,6,15,0.66)' },
+  scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(7,6,15,0.66)' },
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: C.panel },
   lineDark: { height: U, backgroundColor: C.outline },
   line: { height: U, backgroundColor: C.panelHi },

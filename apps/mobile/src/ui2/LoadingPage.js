@@ -27,7 +27,7 @@ export default function LoadingPage({ host = '', blocked = 0, shieldsOn = true, 
 }
 
 const st = StyleSheet.create({
-  wrap: { ...StyleSheet.absoluteFillObject, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  wrap: { ...StyleSheet.absoluteFill, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', padding: 24 },
   title: { ...px(26), color: C.ink, marginTop: 20 },
   host: { ...sys(17, 24, '500'), color: C.ink, textAlign: 'center' },
   sub: { ...sys(15, 21), color: C.muted, textAlign: 'center', marginTop: 6 },
