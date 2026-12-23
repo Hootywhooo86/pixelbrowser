@@ -1,0 +1,56 @@
+# Installs an APK over the last release on a real Android system and uses it
+# (scripts/android-smoke.py). release.yml runs this before publishing.
+# Changing the check itself reruns it with the APK from the last build.
+name: Android check
+
+on:
+  workflow_call:
+  push:
+    branches-ignore: [main]
+    paths: ['scripts/android-smoke.py', '.github/workflows/android-smoke.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the new APK
+        run: |
+          RUN=$GITHUB_RUN_ID
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            RUN=$(gh api "repos/$GH_REPO/actions/artifacts?name=android&per_page=50" -q "[.artifacts[]|select(.workflow_run.head_branch==\"$GITHUB_REF_NAME\" and (.expired|not))][0].workflow_run.id")
+          fi
+          gh run download "$RUN" --name android --dir new && ls new
+      - name: Get the last release
+        run: gh release download --pattern '*-android.apk' --dir old || true
+      - name: Let the emulator use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Start Android
+        run: |
+          IMG="system-images;android-35;google_apis;x86_64"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME" smoke
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          (yes || true) | sdkmanager --install emulator platform-tools "$IMG" > /dev/null
+          echo no | avdmanager create avd -n smoke -k "$IMG" -d pixel_6 --force
+          emulator -list-avds; df -h / | tail -1
+          nohup emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -partition-size 4096 > smoke/emulator.log 2>&1 &
+          timeout 240 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 3; done' || { tail -40 smoke/emulator.log; adb devices; exit 1; }
+          sleep 10
+      - name: Use the app
+        run: python3 scripts/android-smoke.py new/*.apk $(ls old/*.apk 2>/dev/null | head -1)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-smoke
+          path: smoke/

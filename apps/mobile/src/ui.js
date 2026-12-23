@@ -56,7 +56,7 @@ export function PButton({ label, icon, onPress, onLongPress, hot, color, tone, d
       accessibilityLabel={accessibilityLabel || (cross ? 'Close' : text)}
       accessibilityState={{ disabled: !!disabled }}
       hitSlop={small ? 4 : 0}
-      style={[disabled && s.off, style]}
+      style={[s.btnWrap, disabled && s.off, style]}
     >
       {({ pressed }) => (
         <PixelFrame variant={variant} pressed={pressed} style={[s.btn, small && s.small, cross && s.square]}>
@@ -181,7 +181,10 @@ export const s = StyleSheet.create({
   ptext: { ...px(20), color: C.ink },
   off: { opacity: 0.4 },
 
-  btn: { minHeight: 52, flexGrow: 1, flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8 + U, alignItems: 'center', justifyContent: 'center' },
+  // The button keeps its own height and sits in the middle of whatever room it's
+  // given. (flexGrow here made it fill the whole screen on Android.)
+  btnWrap: { justifyContent: 'center' },
+  btn: { minHeight: 52, flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8 + U, alignItems: 'center', justifyContent: 'center' },
   small: { minHeight: 42, paddingHorizontal: 12, paddingTop: 4, paddingBottom: 4 + U, gap: 6 },
   square: { minWidth: 42, paddingHorizontal: 6 },
   btnText: { ...px(24), textAlign: 'center', flexShrink: 1 },
