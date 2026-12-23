@@ -67,6 +67,8 @@ def shot(name):
 
 
 def nodes():
+    # A failed look must not reread the last one.
+    adb('shell', 'rm', '-f', '/sdcard/ui.xml')
     adb('shell', 'uiautomator', 'dump', '/sdcard/ui.xml')
     try:
         return list(ET.fromstring(adb('exec-out', 'cat', '/sdcard/ui.xml')).iter('node'))
@@ -187,7 +189,13 @@ r = subprocess.run(['adb', 'install', '-r', new], capture_output=True, timeout=3
 ok('installs over the last version', r.returncode == 0)
 adb('shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS')
 launch()
-ok('starts', front() == PKG and bool(find('^Menu')))
+alive = front() == PKG
+shot('homepage-moving')
+# uiautomator waits for a still screen, and the homepage's weather never stops.
+# From here the phone asks for less motion, like Android's "Remove animations".
+adb('shell', 'settings', 'put', 'global', 'transition_animation_scale', '0')
+time.sleep(2)
+ok('starts', alive and front() == PKG and bool(find('^Menu')))
 if old:
     kept = find('Tabs, [2-9]', 2) or (tap('^Tabs') and find('Test page|127.0.0.1', 8))
     ok('keeps the pinned tab from before the update', bool(kept))
@@ -284,8 +292,10 @@ else:
 
 log = adb('logcat', '-d')
 open(f'{OUT}/logcat.txt', 'w').write(log)
-crash = [l for l in log.splitlines() if 'FATAL EXCEPTION' in l or ('ReactNativeJS' in l and ' E ' in l) or 'ANR in ' + PKG in l]
-print('\n'.join(crash[:20]))
-ok('no crashes in the log', not any('FATAL' in l or 'ANR in' in l for l in crash))
+# Only Bit Browser's own crashes: Java, native, frozen. The checking tools can crash too.
+name = re.escape(PKG)
+crash = [l for l in log.splitlines() if re.search(rf'AndroidRuntime: Process: {name}\b|>>> {name}\S* <<<|ANR in {name}\b', l)]
+print('\n'.join([l for l in log.splitlines() if 'FATAL EXCEPTION' in l or ('ReactNativeJS' in l and ' E ' in l)][:20] + crash))
+ok('no crashes in the log', not crash)
 print(f'{len(failed)} failed', failed)
 sys.exit(1 if failed else 0)
