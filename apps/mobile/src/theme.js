@@ -2,36 +2,44 @@
 // saved theme (src/themes.js) before any screen builds its styles.
 import { themeColors } from './themes'
 
-export const C = {
-  bg: '#0b0b16',
-  panel: '#141428',
-  edge: '#26264a',
-  teal: '#2dd4bf',
-  tealDark: '#0e7c6f',
-  orange: '#ff9f1c',
-  pink: '#ff5d8f',
-  ink: '#f4f1ff',
-  muted: '#9a97b8',
-  purple: '#c084fc',
-  purpleDark: '#3d1f63',
-}
+/**
+ * Colours of the current theme. The old names (bg, panel, edge, teal, orange,
+ * pink, ink, muted, purple…) are joined by the redesign's: raised (button
+ * faces), hover, outline, onTeal (text on a teal face), warnBg, dangerBg…
+ * See complete() in themes.js.
+ */
+export const C = { ...themeColors(null).colors }
 
-export const PIXEL_FONT = 'PressStart2P'
+export const PIXEL_FONT = 'Jersey10'
+/** Pass to useFonts() in App.js. */
+export const PIXEL_FONTS = { [PIXEL_FONT]: require('../assets/fonts/Jersey10-Regular.ttf') }
+
+/** Pixel type sizes. Jersey 10 is small for its size, so nothing goes below 16. */
+export const TYPE = { title: 32, big: 26, button: 24, label: 20, small: 18, min: 16 }
+
+// Sizes written for the old font (6 to 15) and what they mean now.
+const OLD = { 6: 16, 7: 18, 8: 20, 9: 20, 10: 24, 11: 24, 12: 26, 13: 26, 14: 32, 15: 32 }
+export const pixelSize = (n) => (n >= 16 ? n : OLD[Math.max(6, Math.round(n))])
 
 /**
- * Pixel-font text style. Press Start 2P has tall ascenders and Android adds
- * extra font padding, so letters overlap borders unless the line box is
- * ~1.5x the size and the padding is off. Use this for every pixel label.
+ * Pixel-font text style, for the app's own words only. Site names, page
+ * titles, emails and anything else that comes from a person or a website use
+ * the system font, which has every alphabet.
  */
-export function px(fontSize, lineScale = 1.5) {
+export function px(size, lineScale = 1.1) {
+  const fontSize = pixelSize(size)
   return {
     fontFamily: PIXEL_FONT,
     fontSize,
-    lineHeight: Math.round(fontSize * lineScale),
+    lineHeight: Math.round(fontSize * Math.max(1.1, Math.min(lineScale, 1.3))),
+    letterSpacing: 0.3,
     includeFontPadding: false,
     textAlignVertical: 'center',
   }
 }
+
+/** System font text. */
+export const sys = (fontSize, lineHeight = Math.round(fontSize * 1.35), fontWeight = '400') => ({ fontSize, lineHeight, fontWeight, includeFontPadding: false })
 
 let light = false
 

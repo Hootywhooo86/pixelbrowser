@@ -1,17 +1,20 @@
-// The pixel new tab page (url 'bit://newtab'): search, shortcut tiles,
-// pinned and synced tabs, Shields and XP stats, and this week's quests.
+// The new tab page (url 'bit://newtab'): the living scene with Bitter, the
+// search box, shortcut tiles, Shields and level, something to continue
+// reading, pinned and synced tabs, and this week's quests.
 
 import { useState } from 'react'
-import { View, Text, TextInput, Pressable, ScrollView, Image, StyleSheet, Alert } from 'react-native'
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, useWindowDimensions } from 'react-native'
 import { useStore, update, getState } from './store'
+import { useRecords, useSlice } from './select'
 import { remoteTabs } from './sync'
 import { progressOf } from './xp-core'
-import { PText, PCard, PHeader, PProgress } from './ui'
+import { VoiceButton } from './voice'
+import { Field, PButton, PHeader, PProgress } from './ui'
+import PixelFrame, { U } from './pixel/PixelFrame'
+import Scene, { useTimeOfDay } from './pixel/Scene'
+import SiteIcon, { hostOf } from './pixel/SiteIcon'
 import PixelIcon from './PixelIcon'
-import { C, px } from './theme'
-
-// This week's quests come in as a prop (from src/quests.js when it exists):
-// [{ id, title, progress, goal }].
+import { C, px, sys } from './theme'
 
 export const NEW_TAB_URL = 'bit://newtab'
 
@@ -24,17 +27,9 @@ export const DEFAULT_SHORTCUTS = [
   { title: 'Reddit', url: 'https://www.reddit.com/' },
 ]
 
-const hostOf = (url) => {
-  try {
-    return new URL(url).host
-  } catch {
-    return ''
-  }
-}
+const fmt = (n) => Number(n || 0).toLocaleString('en-US')
 
-const fmt = (n) => Number(n || 0).toLocaleString()
-
-const shortcutsOf = (s) => (Array.isArray(s.ntp?.shortcuts) ? s.ntp.shortcuts : DEFAULT_SHORTCUTS)
+const shortcutsOf = (ntp) => (Array.isArray(ntp?.shortcuts) ? ntp.shortcuts : DEFAULT_SHORTCUTS)
 const setShortcuts = (list) => update((s) => (s.ntp = { ...(s.ntp || {}), shortcuts: list.slice(0, 16) }))
 
 function toUrl(text) {
@@ -45,171 +40,227 @@ function toUrl(text) {
   return ''
 }
 
-export default function NewTabPage({ onSubmit, onOpen, pinnedTabs = [], onSelectTab, quests }) {
-  const s = useStore()
+const SCENE_H = 372 // the whole picture at 2dp per art pixel
+const SEARCH_UP = 46 // how far the search box reaches into it
+
+/**
+ * The page is made to start at the very top of the screen, under the status
+ * bar, with the address bar hidden. paused: stop the scene, e.g. while a
+ * sheet covers the page.
+ */
+export default function NewTabPage({ onSubmit, onOpen, pinnedTabs = [], onSelectTab, quests, paused = false, isPrivate = false }) {
+  const { width: winW, height: winH } = useWindowDimensions()
+  const ntp = useSlice('ntp')
+  const aiEnabled = useStore((s) => s.aiEnabled)
+  const showSynced = useStore((s) => s.ntpShowSynced !== false)
+  const blocked = useStore((s) => (s.shields?.totals?.ads || 0) + (s.shields?.totals?.trackers || 0))
+  const xpTotal = useStore((s) => s.xp?.total || 0)
+  const streak = useStore((s) => s.xp?.streak || 0)
+  useRecords('tabs')
+  const later = useRecords('readlater')
+  const time = useTimeOfDay()
+  const [width, setWidth] = useState(winW)
   const [text, setText] = useState('')
   const [adding, setAdding] = useState(false)
   const [newUrl, setNewUrl] = useState('')
-  const shortcuts = shortcutsOf(s)
-  const remote = remoteTabs().filter((d) => d.tabs.length)
-  const totals = s.shields?.totals || {}
-  const xp = progressOf(s.xp?.total || 0)
+  const [visible, setVisible] = useState(true) // is the scene on screen?
+
+  const shortcuts = shortcutsOf(ntp)
+  const remote = showSynced && !isPrivate ? remoteTabs().filter((d) => d.tabs.length) : []
+  const xp = progressOf(xpTotal)
+  const next = (() => {
+    if (isPrivate) return null
+    const saved = later.filter((r) => r.data?.url && !r.data.readAt).sort((a, b) => b.data.addedAt - a.data.addedAt)[0]
+    if (remote[0]) return { icon: 'sync', title: remote[0].tabs[0].title || hostOf(remote[0].tabs[0].url), sub: `Open on ${remote[0].deviceName || 'your other device'}`, url: remote[0].tabs[0].url }
+    if (saved) return { icon: 'readinglist', title: saved.data.title || hostOf(saved.data.url), sub: 'In your reading list', url: saved.data.url }
+    return null
+  })()
+
+  // On short or sideways screens show the lower part of the picture only.
+  const short = winH < 600
+  const sceneH = short ? 208 : SCENE_H
+  const cols = width >= 700 ? 8 : 4
+  const wide = width >= 700
 
   const addShortcut = () => {
     const url = toUrl(newUrl)
     if (!url) return Alert.alert('Add shortcut', 'Type a web address, like shippo.com.')
-    setShortcuts([...shortcutsOf(getState()).filter((x) => x.url !== url), { title: hostOf(url).replace(/^www\./, ''), url }])
+    setShortcuts([...shortcutsOf(getState().ntp).filter((x) => x.url !== url), { title: hostOf(url), url }])
     setNewUrl('')
     setAdding(false)
   }
   const removeShortcut = (sc) =>
     Alert.alert('Remove shortcut?', sc.title, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => setShortcuts(shortcutsOf(getState()).filter((x) => x.url !== sc.url)) },
+      { text: 'Remove', style: 'destructive', onPress: () => setShortcuts(shortcutsOf(getState().ntp).filter((x) => x.url !== sc.url)) },
     ])
 
   return (
-    <ScrollView style={st.wrap} contentContainerStyle={st.body} keyboardShouldPersistTaps="handled">
-      <View style={st.logoRow}>
-        <View style={st.logo}>
-          <Text style={st.logoText}>B</Text>
-        </View>
-        <PText style={st.brand}>BIT BROWSER</PText>
-      </View>
+    <ScrollView
+      style={st.wrap}
+      contentContainerStyle={{ paddingBottom: 48 }}
+      keyboardShouldPersistTaps="handled"
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      scrollEventThrottle={200}
+      onScroll={(e) => setVisible(e.nativeEvent.contentOffset.y < sceneH - 40)}
+    >
+      <Scene time={time} width={width} height={sceneH} cut={short ? 82 : 0} globe={!short} bitter="idle" animate={visible && !paused} />
 
-      <View style={st.searchBox}>
-        <PixelIcon name="search" size={16} color={C.muted} />
-        <TextInput
-          style={st.search}
-          value={text}
-          onChangeText={setText}
-          onSubmitEditing={() => text.trim() && onSubmit(text.trim())}
-          placeholder={s.aiEnabled ? 'Search, URL, or ask Bitter' : 'Search or URL'}
-          placeholderTextColor={C.muted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="web-search"
-          returnKeyType="go"
-          accessibilityLabel="Search or type a web address"
-        />
-      </View>
-
-      <View style={st.tiles}>
-        {shortcuts.map((sc) => (
-          <Pressable key={sc.url} onPress={() => onOpen(sc.url)} onLongPress={() => removeShortcut(sc)} style={({ pressed }) => [st.tile, pressed && { transform: [{ translateX: 2 }, { translateY: 2 }] }]} accessibilityRole="button" accessibilityLabel={sc.title} accessibilityHint="Long-press to remove">
-            <View style={st.tileIcon}>
-              <Image source={{ uri: `https://icons.duckduckgo.com/ip3/${hostOf(sc.url)}.ico` }} style={st.favicon} />
-            </View>
-            <Text style={st.tileText} numberOfLines={1}>{sc.title}</Text>
-          </Pressable>
-        ))}
-        {shortcuts.length < 16 && (
-          <Pressable onPress={() => setAdding(!adding)} style={st.tile} accessibilityRole="button" accessibilityLabel="Add a shortcut">
-            <View style={[st.tileIcon, { borderStyle: 'dashed' }]}>
-              <PixelIcon name="plus" size={16} color={C.teal} />
-            </View>
-            <Text style={st.tileText}>Add</Text>
-          </Pressable>
-        )}
-      </View>
-      {adding && (
-        <View style={st.addRow}>
-          <TextInput style={[st.search, st.addInput]} value={newUrl} onChangeText={setNewUrl} onSubmitEditing={addShortcut} placeholder="shippo.com" placeholderTextColor={C.muted} autoCapitalize="none" autoCorrect={false} keyboardType="url" autoFocus />
-          <Pressable onPress={addShortcut} style={st.addBtn} accessibilityRole="button">
-            <Text style={st.addBtnText}>ADD</Text>
-          </Pressable>
-        </View>
-      )}
-
-      {s.ntp?.showStats !== false && (
-        <PCard style={st.card}>
-          <View style={st.stats}>
-            <Stat value={fmt((totals.ads || 0) + (totals.trackers || 0))} label="BLOCKED" color={C.orange} icon="shield" />
-            <Stat value={`LV ${xp.level}`} label={`${fmt(s.xp?.streak || 0)} DAY STREAK`} color={C.teal} icon="xp" />
+      <View style={[st.body, wide && st.bodyWide]}>
+        <PixelFrame variant="input" style={st.search}>
+          <View style={st.searchIcon}>
+            <PixelIcon name="search" size={24} />
           </View>
-          <PProgress value={xp.pct} segments={14} style={{ marginTop: 10 }} />
-        </PCard>
-      )}
+          <TextInput
+            style={st.input}
+            value={text}
+            onChangeText={setText}
+            onSubmitEditing={() => text.trim() && onSubmit(text.trim())}
+            placeholder={width < 380 ? 'Search or type an address' : width >= 560 && aiEnabled ? 'Search, type a web address, or ask Bitter' : 'Search or type a web address'}
+            placeholderTextColor={C.muted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="web-search"
+            returnKeyType="go"
+            accessibilityLabel="Search or type a web address"
+          />
+          <VoiceButton onText={(t) => onSubmit(t)} onPartial={setText} />
+        </PixelFrame>
 
-      {quests?.length > 0 && (
-        <>
-          <PHeader color={C.orange}>QUESTS</PHeader>
-          {quests.slice(0, 3).map((q) => (
-            <View key={q.id} style={st.quest}>
-              <Text style={st.questText} numberOfLines={2}>{q.title || q.label}</Text>
-              <PProgress value={q.goal ? Math.min(1, (q.progress || 0) / q.goal) : 0} segments={8} color={C.orange} />
-            </View>
+        <View style={st.tiles}>
+          {shortcuts.map((sc) => (
+            <Tile key={sc.url} cols={cols} label={sc.title} onPress={() => onOpen(sc.url)} onLongPress={() => removeShortcut(sc)}>
+              <SiteIcon url={sc.url} />
+            </Tile>
           ))}
-        </>
-      )}
-
-      {pinnedTabs.length > 0 && (
-        <>
-          <PHeader color={C.orange}>PINNED</PHeader>
-          {pinnedTabs.map((t) => (
-            <Row key={t.id} title={t.title || t.url} url={t.url} icon="bookmark" onPress={() => onSelectTab?.(t.id)} />
-          ))}
-        </>
-      )}
-
-      {remote.slice(0, 3).map((d) => (
-        <View key={d.deviceName}>
-          <PHeader>{`ON ${String(d.deviceName || 'YOUR OTHER DEVICE').toUpperCase()}`}</PHeader>
-          {d.tabs.slice(0, 5).map((t, i) => (
-            <Row key={i} title={t.title || t.url} url={t.url} onPress={() => onOpen(t.url)} />
-          ))}
+          {shortcuts.length < 16 && (
+            <Tile cols={cols} label="Add" a11y="Add a shortcut" sunken onPress={() => setAdding(!adding)}>
+              <PixelIcon name="plus" size={24} />
+            </Tile>
+          )}
         </View>
-      ))}
+        {adding && (
+          <View style={st.addRow}>
+            <Field style={{ flex: 1 }} value={newUrl} onChangeText={setNewUrl} onSubmitEditing={addShortcut} placeholder="Web address, like shippo.com" keyboardType="url" autoFocus />
+            <PButton hot label="Add" onPress={addShortcut} />
+          </View>
+        )}
+
+        {ntp?.showStats !== false && (
+          <PixelFrame variant="panel" style={st.stats}>
+            <View style={st.blocked} accessible accessibilityLabel={`${fmt(blocked)} ads and trackers blocked`}>
+              <PixelIcon name="shield" size={32} />
+              <View style={{ flex: 1 }}>
+                <Text style={st.big} numberOfLines={1}>{fmt(blocked)}</Text>
+                <Text style={st.small} numberOfLines={2}>{width < 380 ? 'ads, trackers blocked' : 'ads and trackers blocked'}</Text>
+              </View>
+            </View>
+            <View style={st.statLine} />
+            <View style={st.level} accessible accessibilityLabel={`Level ${xp.level}${streak ? `, ${streak} day streak` : ''}`}>
+              <Text style={[st.big, { color: C.orangeText }]} numberOfLines={1}>Level {xp.level}</Text>
+              <PProgress value={xp.pct} segments={10} color={C.orange} style={{ marginTop: 5 }} />
+            </View>
+          </PixelFrame>
+        )}
+
+        {next && (
+          <Row icon={next.icon} title={`Continue reading: ${next.title}`} sub={next.sub} arrow onPress={() => onOpen(next.url)} />
+        )}
+
+        {quests?.length > 0 && (
+          <>
+            <PHeader>This week's quests</PHeader>
+            <PixelFrame variant="panel" style={st.list}>
+              {quests.slice(0, 3).map((q, i) => (
+                <View key={q.id} style={[st.quest, i > 0 && st.line]}>
+                  <PixelIcon name={q.done ? 'check' : 'trophy'} size={32} />
+                  <View style={{ flex: 1, gap: 6 }}>
+                    <Text style={st.questText} numberOfLines={2}>{q.title || q.label}</Text>
+                    <PProgress value={q.goal ? Math.min(1, (q.progress || 0) / q.goal) : 0} segments={10} color={C.orange} />
+                  </View>
+                </View>
+              ))}
+            </PixelFrame>
+          </>
+        )}
+
+        {pinnedTabs.length > 0 && (
+          <>
+            <PHeader>Pinned</PHeader>
+            {pinnedTabs.map((t) => (
+              <Row key={t.id} title={t.title || t.url} url={t.url} onPress={() => onSelectTab?.(t.id)} />
+            ))}
+          </>
+        )}
+
+        {remote.slice(0, 3).map((d, di) => {
+          const tabs = d.tabs.slice(di === 0 ? 1 : 0, 6)
+          if (!tabs.length) return null
+          return (
+            <View key={d.deviceName + di}>
+              <Text style={st.device} accessibilityRole="header" numberOfLines={1}>On {d.deviceName || 'your other device'}</Text>
+              {tabs.map((t, i) => (
+                <Row key={i} title={t.title || t.url} url={t.url} onPress={() => onOpen(t.url)} />
+              ))}
+            </View>
+          )
+        })}
+      </View>
     </ScrollView>
   )
 }
 
-function Stat({ value, label, color, icon }) {
+function Tile({ label, a11y, sunken, cols, onPress, onLongPress, children }) {
   return (
-    <View style={st.stat}>
-      <PixelIcon name={icon} size={16} color={color} />
-      <View style={{ flex: 1 }}>
-        <Text style={[st.statValue, { color }]} numberOfLines={1}>{value}</Text>
-        <Text style={st.statLabel} numberOfLines={1}>{label}</Text>
-      </View>
-    </View>
+    <Pressable onPress={onPress} onLongPress={onLongPress} style={[st.tile, { width: `${100 / cols}%` }]} accessibilityRole="button" accessibilityLabel={a11y || label} accessibilityHint={onLongPress ? 'Long-press to remove' : undefined}>
+      {({ pressed }) => (
+        <>
+          <PixelFrame variant={sunken ? 'input' : 'card'} pressed={pressed} style={st.tileFrame}>
+            {children}
+          </PixelFrame>
+          <Text style={st.tileText} numberOfLines={1}>{label}</Text>
+        </>
+      )}
+    </Pressable>
   )
 }
 
-function Row({ title, url, icon, onPress }) {
+function Row({ title, sub, url, icon, arrow, onPress }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [st.row, pressed && { backgroundColor: C.edge }]} accessibilityRole="button">
-      {icon ? <PixelIcon name={icon} size={14} color={C.orange} /> : <Image source={{ uri: `https://icons.duckduckgo.com/ip3/${hostOf(url)}.ico` }} style={st.favicon} />}
-      <Text style={st.rowTitle} numberOfLines={1}>{title}</Text>
+    <Pressable onPress={onPress} style={({ pressed }) => [st.row, pressed && { backgroundColor: C.hover }]} accessibilityRole="button">
+      {icon ? <PixelIcon name={icon} size={32} /> : <SiteIcon url={url} />}
+      <View style={{ flex: 1 }}>
+        <Text style={st.rowTitle} numberOfLines={1}>{title}</Text>
+        {sub ? <Text style={st.small} numberOfLines={1}>{sub}</Text> : null}
+      </View>
+      {arrow ? <PixelIcon name="forward" size={24} /> : null}
     </Pressable>
   )
 }
 
 const st = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: C.bg },
-  body: { padding: 16, paddingBottom: 40 },
-  logoRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, marginTop: 18, marginBottom: 18 },
-  logo: { width: 44, height: 44, backgroundColor: C.teal, alignItems: 'center', justifyContent: 'center', borderRightWidth: 4, borderBottomWidth: 4, borderColor: C.tealDark },
-  logoText: { ...px(18), color: C.bg },
-  brand: { ...px(12), color: C.ink },
-  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 52, paddingHorizontal: 12, backgroundColor: C.panel, borderWidth: 3, borderColor: C.teal, borderRightWidth: 6, borderBottomWidth: 6, borderRightColor: C.tealDark, borderBottomColor: C.tealDark },
-  search: { flex: 1, height: 44, color: C.ink, fontSize: 16, paddingVertical: 0, includeFontPadding: false, textAlignVertical: 'center' },
-  tiles: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 14, marginTop: 20, marginHorizontal: -4 },
-  tile: { width: '25%', alignItems: 'center', gap: 6, paddingHorizontal: 4 },
-  tileIcon: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', backgroundColor: C.panel, borderWidth: 3, borderColor: C.edge, borderRightWidth: 5, borderBottomWidth: 5, borderRightColor: '#05050f', borderBottomColor: '#05050f' },
-  favicon: { width: 20, height: 20 },
-  tileText: { color: C.ink, fontSize: 11, lineHeight: 14, includeFontPadding: false, textAlign: 'center', maxWidth: 80 },
-  addRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
-  addInput: { backgroundColor: C.panel, borderWidth: 3, borderColor: C.edge, paddingHorizontal: 10 },
-  addBtn: { height: 44, paddingHorizontal: 14, backgroundColor: C.teal, alignItems: 'center', justifyContent: 'center' },
-  addBtnText: { ...px(9), color: C.bg },
-  card: { marginTop: 22 },
-  stats: { flexDirection: 'row', gap: 12 },
-  stat: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  statValue: { ...px(12) },
-  statLabel: { color: C.muted, fontSize: 11, lineHeight: 14, includeFontPadding: false, marginTop: 2 },
-  quest: { gap: 6, paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: C.edge },
-  questText: { color: C.ink, fontSize: 14, lineHeight: 19, includeFontPadding: false },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 8, borderBottomWidth: 2, borderBottomColor: C.edge },
-  rowTitle: { flex: 1, color: C.ink, fontSize: 14, lineHeight: 19, includeFontPadding: false },
+  body: { marginTop: -SEARCH_UP, paddingHorizontal: 14, width: '100%', maxWidth: 560, alignSelf: 'center' },
+  bodyWide: { maxWidth: 760 },
+  search: { height: 64, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 },
+  searchIcon: { width: 44, alignItems: 'center' },
+  input: { flex: 1, height: 56, color: C.ink, fontSize: 17, paddingVertical: 0, includeFontPadding: false, textAlignVertical: 'center', outlineStyle: 'none' },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 14, marginTop: 16, marginHorizontal: -8 },
+  tile: { alignItems: 'center', gap: 6, paddingHorizontal: 4 },
+  tileFrame: { width: 64, height: 64, alignItems: 'center', justifyContent: 'center' },
+  tileText: { ...sys(13, 17, '500'), color: C.ink, textAlign: 'center', maxWidth: '100%' },
+  addRow: { flexDirection: 'row', gap: 8, marginTop: 16, alignItems: 'center' },
+  stats: { flexDirection: 'row', alignItems: 'center', minHeight: 76, marginTop: 16, paddingHorizontal: 16, paddingVertical: 10 },
+  blocked: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  big: { ...px(26), color: C.tealText },
+  small: { ...sys(13, 17), color: C.muted },
+  statLine: { width: U, alignSelf: 'stretch', marginVertical: 4, marginHorizontal: 12, backgroundColor: C.edge },
+  level: { width: 112 },
+  list: { paddingHorizontal: 12, paddingVertical: 4 },
+  line: { borderTopWidth: U, borderTopColor: C.hover },
+  quest: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
+  questText: { ...sys(15, 20), color: C.ink },
+  device: { ...sys(14, 20, '500'), color: C.muted, marginTop: 20, marginBottom: 4, paddingHorizontal: 4 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, marginTop: 8, paddingHorizontal: 6, paddingVertical: 4 },
+  rowTitle: { ...sys(15, 20, '500'), color: C.ink },
 })

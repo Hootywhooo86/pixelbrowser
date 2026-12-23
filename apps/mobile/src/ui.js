@@ -1,211 +1,220 @@
-// Small pixel-styled building blocks: chunky bevelled buttons with hard
-// shadows, a square-knob toggle, notched cards, dashed dividers and
-// segmented bars. Every pixel-font label goes through px() so it sits in
-// the middle of its box instead of overlapping the borders.
+// Small pixel building blocks shared by every screen. Boxes are PixelFrames
+// (src/pixel/PixelFrame.js); the app's own words use the pixel font at a
+// readable size, and everything you can tap is at least 48dp tall.
 import { Pressable, Text, TextInput, View, StyleSheet } from 'react-native'
-import { C, PIXEL_FONT, px } from './theme'
+import { C, PIXEL_FONT, px, pixelSize, sys } from './theme'
+import { RAMPS } from './themes'
 import PixelIcon from './PixelIcon'
+import PixelFrame, { U, inkOn } from './pixel/PixelFrame'
+import { sentence } from './words'
 
-const SHADOW = 3 // px of hard drop shadow under buttons and cards
+export { sentence, PixelFrame }
 
-/** Pixel-font text. A fontSize in `style` gets a matching line height automatically. */
+const tidy = (children) => (Array.isArray(children) ? children.map((c) => (typeof c === 'string' ? sentence(c) : c)) : sentence(children))
+
+/** Pixel-font text for the app's own words. Small sizes are raised to a readable one. */
 export function PText({ style, children, ...rest }) {
   const flat = StyleSheet.flatten(style) || {}
-  const fit = flat.fontSize && !flat.lineHeight ? { lineHeight: Math.round(flat.fontSize * 1.6) } : null
+  const size = flat.fontSize ? pixelSize(flat.fontSize) : null
+  const fit = size ? { fontSize: size, lineHeight: Math.max(Math.round(size * 1.1), flat.lineHeight || 0) } : null
   return (
     <Text style={[s.ptext, style, fit]} {...rest}>
-      {children}
+      {tidy(children)}
     </Text>
   )
 }
 
+const variantOf = (hot, color, tone) => {
+  if (tone) return tone
+  if (!hot) return 'button'
+  if (color === C.pink) return 'danger'
+  if (color === C.purple) return 'private'
+  if (color === C.orange) return 'amber'
+  return 'primary'
+}
+
 /**
- * Chunky pixel button: 3px border, light top-left and dark bottom-right
- * bevel, hard 3px shadow (a View, so Android draws it too). Pressing pushes
- * it into the shadow. Optional `icon` (a PixelIcon name) before the label.
+ * Chunky pixel button. `hot` makes it the main one; with it, color C.pink,
+ * C.purple or C.orange picks the danger, private or amber look (or pass
+ * tone="danger" | "private" | "amber" | "primary"). `icon` goes before the
+ * label. `small` is 40dp tall with a 48dp touch area.
  */
-export function PButton({ label, icon, onPress, onLongPress, hot, color, disabled, style, small, accessibilityLabel }) {
-  const face = hot ? color || C.teal : C.panel
-  const ink = hot ? C.bg : C.ink
+export function PButton({ label, icon, onPress, onLongPress, hot, color, tone, disabled, style, small, accessibilityLabel }) {
+  const variant = variantOf(hot, color, tone)
+  const ink = inkOn(variant)
+  const cross = label === 'X' || label === '×'
+  const text = cross ? '' : sentence(label)
   return (
     <Pressable
       onPress={onPress}
       onLongPress={onLongPress}
       disabled={disabled}
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel || label}
+      accessibilityLabel={accessibilityLabel || (cross ? 'Close' : text)}
       accessibilityState={{ disabled: !!disabled }}
-      hitSlop={small ? 6 : 2}
-      style={[s.btnWrap, disabled && { opacity: 0.4 }, style]}
+      hitSlop={small ? 4 : 0}
+      style={[disabled && s.off, style]}
     >
       {({ pressed }) => (
-        <>
-          <View style={[s.btnShadow, small && s.btnShadowSmall]} />
-          <View
-            style={[
-              s.btn,
-              small && s.small,
-              { backgroundColor: face, borderColor: hot ? C.tealDark : C.edge },
-              pressed && s.pressed,
-            ]}
-          >
-            <View style={[s.bevelHi, hot && { backgroundColor: 'rgba(255,255,255,0.35)' }]} />
-            <View style={s.bevelLo} />
-            {icon ? <PixelIcon name={icon} size={small ? 12 : 16} color={ink} /> : null}
-            {label ? (
-              <Text numberOfLines={1} style={[s.btnText, small && s.btnTextSmall, { color: ink }]}>
-                {label}
-              </Text>
-            ) : null}
-          </View>
-        </>
+        <PixelFrame variant={variant} pressed={pressed} style={[s.btn, small && s.small, cross && s.square]}>
+          {icon || cross ? <PixelIcon name={cross ? 'close' : icon} size={24} tint={variant === 'primary' ? ink : undefined} /> : null}
+          {text ? (
+            <Text numberOfLines={small ? 1 : 2} style={[s.btnText, small && s.btnTextSmall, { color: ink }]}>
+              {text}
+            </Text>
+          ) : null}
+        </PixelFrame>
       )}
     </Pressable>
   )
 }
 
-/** Pixel toggle: a square knob that jumps across a bordered track. */
-export function PSwitch({ value, onChange, label = 'AI', accessibilityLabel, disabled }) {
+/** Pixel switch: a raised knob that jumps across a sunken track. */
+export function PSwitch({ value, onChange, label = 'Switch', accessibilityLabel, disabled }) {
   return (
     <Pressable
       onPress={() => onChange(!value)}
       disabled={disabled}
       accessibilityRole="switch"
-      accessibilityState={{ checked: value, disabled: !!disabled }}
+      accessibilityState={{ checked: !!value, disabled: !!disabled }}
       accessibilityLabel={accessibilityLabel || `${label} ${value ? 'on' : 'off'}`}
-      hitSlop={8}
-      style={[s.switch, value && { backgroundColor: C.teal, borderColor: C.tealDark }, disabled && { opacity: 0.45 }]}
+      hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+      style={disabled && s.off}
     >
-      <View style={[s.knob, value ? { right: 2, backgroundColor: C.bg } : { left: 2 }]}>
-        <View style={[s.knobShine, value && { backgroundColor: C.teal }]} />
-      </View>
-      <Text style={[s.switchText, value ? { left: 5, color: C.bg } : { right: 5 }]}>{label}</Text>
+      <PixelFrame variant={value ? 'primary' : 'input'} style={s.switch}>
+        <PixelFrame variant="button" style={[s.knob, value ? { right: 0 } : { left: 0 }]} />
+      </PixelFrame>
     </Pressable>
   )
 }
 
-export function Field(props) {
+/** Sunken text box. */
+export function Field({ style, ...props }) {
+  const flat = StyleSheet.flatten(style) || {}
+  const { flex, flexGrow, flexShrink, width, minWidth, maxWidth, margin, marginTop, marginBottom, marginHorizontal, marginVertical, alignSelf, ...inner } = flat
+  const outer = { flex, flexGrow, flexShrink, width, minWidth, maxWidth, margin, marginTop, marginBottom, marginHorizontal, marginVertical, alignSelf }
   return (
-    <TextInput
-      placeholderTextColor={C.muted}
-      autoCapitalize="none"
-      autoCorrect={false}
-      {...props}
-      style={[s.field, props.multiline ? s.fieldMulti : s.fieldSingle, props.style]}
-    />
+    <PixelFrame variant="input" style={outer}>
+      <TextInput placeholderTextColor={C.muted} autoCapitalize="none" autoCorrect={false} {...props} style={[s.field, props.multiline ? s.fieldMulti : s.fieldSingle, inner]} />
+    </PixelFrame>
   )
 }
 
-/** Bordered pixel panel with notched (cut) corners and a hard shadow. */
+/** Raised panel. `color` marks it with a coloured bar on the left. */
 export function PCard({ children, style, color, ...rest }) {
   return (
-    <View style={[s.cardWrap, style]} {...rest}>
-      <View style={s.cardShadow} />
-      <View style={[s.card, color && { borderColor: color }]}>{children}</View>
-      {/* notches: one pixel-block cut out of each corner */}
-      <View style={[s.notch, { top: 0, left: 0 }]} />
-      <View style={[s.notch, { top: 0, right: SHADOW }]} />
-      <View style={[s.notch, { bottom: SHADOW, left: 0 }]} />
-      <View style={[s.notch, { bottom: SHADOW, right: SHADOW }]} />
-    </View>
+    <PixelFrame variant="panel" style={style} {...rest}>
+      {color ? <View style={[s.cardMark, { backgroundColor: color }]} /> : null}
+      <View style={s.card}>{children}</View>
+    </PixelFrame>
   )
 }
 
-/** Dashed pixel line. */
-export function PDivider({ color = C.edge, style }) {
-  return (
-    <View style={[s.divider, style]}>
-      {Array.from({ length: 40 }, (_, i) => (
-        <View key={i} style={[s.dash, { backgroundColor: color }]} />
-      ))}
-    </View>
-  )
+/** Thin pixel line. */
+export function PDivider({ color = C.hover, style }) {
+  return <View style={[s.divider, { backgroundColor: color }, style]} />
 }
 
-/** Segmented XP-style bar. value 0..1. */
-export function PProgress({ value = 0, segments = 12, color = C.teal, style }) {
-  const on = Math.round(Math.max(0, Math.min(1, value)) * segments)
+/** Segmented bar, value 0 to 1. Orange bars get the amber shine from the art. */
+export function PProgress({ value = 0, segments = 10, color = C.teal, style }) {
+  const v = Math.max(0, Math.min(1, value || 0))
+  const on = Math.round(v * segments)
+  const fill = color === C.orange ? RAMPS.amber[3] : color
+  const shine = color === C.orange ? RAMPS.amber[5] : C.tealHi
   return (
-    <View style={[s.progress, style]} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(value * 100) }}>
+    <View style={[s.progress, style]} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(v * 100) }}>
       {Array.from({ length: segments }, (_, i) => (
-        <View key={i} style={[s.segment, { backgroundColor: i < on ? color : C.bg }]} />
+        <View key={i} style={[s.segment, { backgroundColor: i < on ? fill : C.hover }]}>{i < on ? <View style={[s.shine, { backgroundColor: shine }]} /> : null}</View>
       ))}
     </View>
   )
 }
 
-/** Small pixel tag, e.g. <PBadge label="SYNCED" color={C.teal} />. */
+/** Small tag, e.g. <PBadge label="Synced" color={C.teal} />. */
 export function PBadge({ label, color = C.teal, style }) {
   return (
     <View style={[s.badge, { borderColor: color }, style]}>
       <Text style={[s.badgeText, { color }]} numberOfLines={1}>
-        {label}
+        {sentence(label)}
       </Text>
     </View>
   )
 }
 
-/** Pixel section header with a little block marker: ■ FILTER LISTS */
-export function PHeader({ children, color = C.teal, style }) {
+/** Section label above a panel. */
+export function PHeader({ children, color = C.muted, style }) {
   return (
     <View style={[s.header, style]}>
-      <View style={[s.headerBlock, { backgroundColor: color }]} />
-      <Text style={[s.headerText, { color }]} numberOfLines={1}>
-        {children}
+      <Text style={[s.headerText, { color }]} accessibilityRole="header">
+        {tidy(children)}
       </Text>
+    </View>
+  )
+}
+
+/** Icon you can tap, with a 48dp touch area. */
+export function IconButton({ icon, onPress, onLongPress, label, size = 24, disabled, tint, style }) {
+  return (
+    <Pressable onPress={onPress} onLongPress={onLongPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} style={({ pressed }) => [s.iconBtn, pressed && { backgroundColor: C.hover }, disabled && s.off, style]}>
+      <PixelIcon name={icon} size={size} tint={tint} />
+    </Pressable>
+  )
+}
+
+/** Top of a full screen: back arrow, big title, and optional buttons on the right. */
+export function ScreenHead({ title, onBack, right, style }) {
+  return (
+    <View style={[s.head, style]}>
+      {onBack ? <IconButton icon="back" label="Back" onPress={onBack} /> : <View style={{ width: 12 }} />}
+      <Text style={s.headTitle} numberOfLines={1} accessibilityRole="header" adjustsFontSizeToFit minimumFontScale={0.75}>
+        {sentence(title)}
+      </Text>
+      {right}
     </View>
   )
 }
 
 export const s = StyleSheet.create({
-  ptext: { ...px(9, 1.6), color: C.ink },
+  ptext: { ...px(20), color: C.ink },
+  off: { opacity: 0.4 },
 
-  btnWrap: { paddingRight: SHADOW, paddingBottom: SHADOW },
-  btnShadow: { position: 'absolute', left: SHADOW, top: SHADOW, right: 0, bottom: 0, backgroundColor: '#05050f' },
-  btnShadowSmall: { left: 2, top: 2 },
-  btn: {
-    flexGrow: 1,
-    flexDirection: 'row',
-    gap: 8,
-    borderWidth: 3,
-    paddingHorizontal: 12,
-    minHeight: 42,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  small: { minHeight: 32, paddingHorizontal: 9, gap: 6 },
-  pressed: { transform: [{ translateX: 2 }, { translateY: 2 }] },
-  bevelHi: { position: 'absolute', left: 0, top: 0, right: 0, height: 2, backgroundColor: 'rgba(255,255,255,0.12)' },
-  bevelLo: { position: 'absolute', left: 0, bottom: 0, right: 0, height: 2, backgroundColor: 'rgba(0,0,0,0.35)' },
-  btnText: { ...px(9), color: C.ink, textAlign: 'center' },
-  btnTextSmall: px(7),
+  btn: { minHeight: 52, flexGrow: 1, flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8 + U, alignItems: 'center', justifyContent: 'center' },
+  small: { minHeight: 42, paddingHorizontal: 12, paddingTop: 4, paddingBottom: 4 + U, gap: 6 },
+  square: { minWidth: 42, paddingHorizontal: 6 },
+  btnText: { ...px(24), textAlign: 'center', flexShrink: 1 },
+  btnTextSmall: px(20),
 
-  switch: { width: 60, height: 34, borderWidth: 3, borderColor: C.edge, backgroundColor: C.bg, justifyContent: 'center' },
-  knob: { position: 'absolute', top: 2, width: 24, height: 24, backgroundColor: C.muted },
-  knobShine: { position: 'absolute', left: 3, top: 3, width: 6, height: 6, backgroundColor: C.ink, opacity: 0.6 },
-  switchText: { position: 'absolute', ...px(7), color: C.muted },
+  switch: { width: 64, height: 36 },
+  knob: { position: 'absolute', top: 2, width: 32, height: 32 },
 
-  field: { backgroundColor: C.panel, borderWidth: 3, borderColor: C.edge, color: C.ink, paddingHorizontal: 12, fontSize: 15 },
-  fieldSingle: { height: 48, paddingVertical: 0, includeFontPadding: false, textAlignVertical: 'center' },
-  fieldMulti: { minHeight: 80, paddingVertical: 10, textAlignVertical: 'top' },
+  field: { color: C.ink, paddingHorizontal: 16, fontSize: 16, includeFontPadding: false, outlineStyle: 'none' },
+  fieldSingle: { height: 52, paddingVertical: 0, textAlignVertical: 'center' },
+  fieldMulti: { minHeight: 88, paddingVertical: 14, textAlignVertical: 'top' },
 
-  cardWrap: { paddingRight: SHADOW, paddingBottom: SHADOW },
-  cardShadow: { position: 'absolute', left: SHADOW, top: SHADOW, right: 0, bottom: 0, backgroundColor: '#05050f' },
-  card: { borderWidth: 3, borderColor: C.edge, backgroundColor: C.panel, padding: 14, gap: 10 },
-  notch: { position: 'absolute', width: 3, height: 3, backgroundColor: C.bg },
+  card: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14 + U, gap: 10 },
+  cardMark: { position: 'absolute', left: 2 * U, top: 4 * U, bottom: 5 * U, width: 2 * U },
 
-  divider: { flexDirection: 'row', overflow: 'hidden', height: 3, gap: 4, marginVertical: 10 },
-  dash: { width: 6, height: 3 },
+  divider: { height: U, marginVertical: 8 },
 
-  progress: { flexDirection: 'row', gap: 2, height: 14, padding: 2, borderWidth: 2, borderColor: C.edge, backgroundColor: C.bg },
+  progress: { flexDirection: 'row', gap: U, height: 12, padding: U, backgroundColor: C.outline },
   segment: { flex: 1 },
+  shine: { height: U },
 
-  badge: { alignSelf: 'flex-start', borderWidth: 2, paddingHorizontal: 5, minHeight: 18, justifyContent: 'center' },
-  badgeText: px(6),
+  badge: { alignSelf: 'flex-start', borderWidth: U, paddingHorizontal: 6, paddingVertical: 1, justifyContent: 'center' },
+  badgeText: px(16),
 
-  header: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 20, marginBottom: 8 },
-  headerBlock: { width: 8, height: 8 },
-  headerText: { ...px(9), flexShrink: 1 },
+  header: { marginTop: 20, marginBottom: 8, paddingHorizontal: 4 },
+  headerText: px(20),
+
+  iconBtn: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+
+  head: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 60, paddingHorizontal: 8, backgroundColor: C.bg },
+  headTitle: { ...px(32), flex: 1, color: C.ink, paddingLeft: 4 },
+
+  // Rows inside panels.
+  rowTitle: { ...sys(16, 21, '500'), color: C.ink },
+  rowSub: { ...sys(13, 17), color: C.muted },
+  body: { ...sys(15, 21), color: C.ink },
 })
 
 export { PIXEL_FONT }

@@ -107,7 +107,7 @@ export function stopSpeaking() {
 }
 
 /** Mic button: tap to talk. onText(text) gets the final transcript; onPartial(text) the live one. */
-export function VoiceButton({ onText, onPartial, size = 18, color = C.muted, style, accessibilityLabel = 'Speak' }) {
+export function VoiceButton({ onText, onPartial, size = 24, style, accessibilityLabel = 'Speak' }) {
   const [listening, setListening] = useState(false)
   const last = useRef('')
   useEffect(() => () => stopVoice(), [])
@@ -135,13 +135,13 @@ export function VoiceButton({ onText, onPartial, size = 18, color = C.muted, sty
     })
   }
   return (
-    <Pressable onPress={toggle} hitSlop={8} style={[st.btn, listening && st.on, style]} accessibilityRole="button" accessibilityLabel={listening ? 'Stop listening' : accessibilityLabel} accessibilityState={{ busy: listening }}>
-      <PixelIcon name={listening ? 'stop' : 'search'} size={size} color={listening ? C.bg : color} />
+    <Pressable onPress={toggle} hitSlop={{ top: 2, bottom: 2, left: 2, right: 2 }} style={[st.btn, listening && st.on, style]} accessibilityRole="button" accessibilityLabel={listening ? 'Stop listening' : accessibilityLabel} accessibilityState={{ busy: listening }}>
+      <PixelIcon name={listening ? 'stop' : 'mic'} size={size} tint={listening ? C.bg : undefined} />
     </Pressable>
   )
 }
 
 const st = StyleSheet.create({
-  btn: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  btn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   on: { backgroundColor: C.pink },
 })
