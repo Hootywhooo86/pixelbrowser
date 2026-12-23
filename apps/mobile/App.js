@@ -410,8 +410,8 @@ function Browser() {
     maybeWeeklyCheck()
       .then((r) => r?.newlyBreached?.length && Alert.alert('Password alert', `${r.newlyBreached.length} saved password(s) showed up in a data breach. Open Settings → Passwords and autofill → Password check.`))
       .catch(() => {})
-    return onXpEvent(({ levelUp, level, newBadges }) => {
-      if (levelUp) toast(`Level up! You're level ${level}.`)
+    return onXpEvent(({ levelUp, level, newBadges, unlocked }) => {
+      if (levelUp) toast(unlocked ? `Level ${level}! New in your world: ${unlocked.name}` : `Level up! You're level ${level}.`)
       else if (newBadges?.length) toast(`Badge unlocked: ${newBadges.map((b) => b.name || b.label || b.id || b).join(', ')}`)
     })
   }, [])
@@ -1276,6 +1276,10 @@ function Browser() {
   const handlers = useRef({}).current
   Object.assign(handlers, {
     go: (id, text) => go(text),
+    search: () => {
+      setAddress('')
+      setEditing(true)
+    },
     navigate: (id, url) => navigate(id, url),
     pinnedTabs: () => tabsRef.current.filter((x) => x.pinned && !x.private),
     select: (id) => setActiveId(id),
@@ -1561,7 +1565,7 @@ function Browser() {
   const pageError = active.error
   // The new tab page draws its own sky and search box right up to the top edge.
   const barShown = !fullscreen && !barsHidden && (!onHome || editing)
-  const pageLock = editing || menuOpen || settingsOpen || tabsOpen || !!tool
+  const pageLock = editing || menuOpen || settingsOpen || tabsOpen || !!tool || downloadsOpen || bookmarksOpen || historyOpen || mediaOpen || siteSheet || aiOpen || !!qr || !!reader || !!pdf
 
   // One offer at a time: sign-in help first, then packages, then updates.
   const offer =
@@ -2098,7 +2102,7 @@ const TabView = memo(function TabView({ tab: t, active, paused, autoplay, textZo
   useEffect(() => () => h.ref(t.id, null), [])
   if (t.url === NEW_TAB_URL || source.uri === NEW_TAB_URL) {
     return active ? (
-      <NewTabPage onSubmit={(text) => h.go(t.id, text)} onOpen={(url) => h.navigate(t.id, url)} pinnedTabs={h.pinnedTabs()} onSelectTab={h.select} quests={h.quests()} paused={paused} isPrivate={t.private} />
+      <NewTabPage onSearch={h.search} onSubmit={(text) => h.go(t.id, text)} onOpen={(url) => h.navigate(t.id, url)} pinnedTabs={h.pinnedTabs()} onSelectTab={h.select} quests={h.quests()} paused={paused} isPrivate={t.private} />
     ) : null
   }
   return (

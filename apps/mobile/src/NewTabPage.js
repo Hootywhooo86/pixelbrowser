@@ -3,7 +3,7 @@
 // reading, pinned and synced tabs, and this week's quests.
 
 import { useState } from 'react'
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, useWindowDimensions } from 'react-native'
+import { View, Text, Pressable, ScrollView, StyleSheet, Alert, useWindowDimensions } from 'react-native'
 import { useStore, update, getState } from './store'
 import { useRecords, useSlice } from './select'
 import { remoteTabs } from './sync'
@@ -57,7 +57,7 @@ const CUT_ROWS = 82 // hidden at the top on short screens
  * sheet covers the page. Private tabs get a calm lake with no level, weather
  * or personal numbers.
  */
-export default function NewTabPage({ onSubmit, onOpen, pinnedTabs = [], onSelectTab, quests, paused = false, isPrivate = false }) {
+export default function NewTabPage({ onSearch, onSubmit, onOpen, pinnedTabs = [], onSelectTab, quests, paused = false, isPrivate = false }) {
   const { width: winW, height: winH } = useWindowDimensions()
   const ntp = useSlice('ntp')
   const aiEnabled = useStore((s) => s.aiEnabled)
@@ -122,19 +122,12 @@ export default function NewTabPage({ onSubmit, onOpen, pinnedTabs = [], onSelect
           <View style={st.searchIcon}>
             <PixelIcon name="search" size={24} />
           </View>
-          <TextInput
-            style={st.input}
-            value={text}
-            onChangeText={setText}
-            onSubmitEditing={() => text.trim() && onSubmit(text.trim())}
-            placeholder={width < 380 ? 'Search or type an address' : width >= 560 && aiEnabled ? 'Search, type a web address, or ask Bitter' : 'Search or type a web address'}
-            placeholderTextColor={C.muted}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="web-search"
-            returnKeyType="go"
-            accessibilityLabel="Search or type a web address"
-          />
+          {/* Typing happens in the address bar, where the suggestions are. */}
+          <Pressable onPress={onSearch} style={st.searchTap} accessibilityRole="search" accessibilityLabel="Search or type a web address" accessibilityHint="Edit the address or search">
+            <Text style={[st.input, !text && { color: C.muted }]} numberOfLines={1}>
+              {text || (width < 380 ? 'Search or type an address' : width >= 560 && aiEnabled ? 'Search, type a web address, or ask Bitter' : 'Search or type a web address')}
+            </Text>
+          </Pressable>
           <VoiceButton onText={(t) => onSubmit(t)} onPartial={setText} />
         </PixelFrame>
 
@@ -257,7 +250,8 @@ const st = StyleSheet.create({
   bodyWide: { maxWidth: 760 },
   search: { height: 64, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 },
   searchIcon: { width: 44, alignItems: 'center' },
-  input: { flex: 1, height: 56, color: C.ink, fontSize: 17, paddingVertical: 0, includeFontPadding: false, textAlignVertical: 'center', outlineStyle: 'none' },
+  searchTap: { flex: 1, height: 56, justifyContent: 'center' },
+  input: { color: C.ink, fontSize: 17, lineHeight: 24, includeFontPadding: false },
   tiles: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 14, marginTop: 16, marginHorizontal: -8 },
   tile: { alignItems: 'center', gap: 6, paddingHorizontal: 4 },
   tileFrame: { width: 64, height: 64, alignItems: 'center', justifyContent: 'center' },
