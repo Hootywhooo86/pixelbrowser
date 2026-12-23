@@ -4,6 +4,7 @@
 // API (all JSON, Authorization: Bearer <token derived from the sync code>):
 //   POST   /v1/chains/:chain/records        { records: [{ collection, id, blob }] } -> { seq }
 //   GET    /v1/chains/:chain/records?since=N -> { seq, records: [{ collection, id, blob, seq }] }
+//          &collections=a,b                -> only those collections (optional)
 //   DELETE /v1/chains/:chain                 -> wipes the chain
 // The first write to a chain claims it for that token.
 
@@ -102,7 +103,9 @@ export function createSyncServer({ dataDir }) {
       if (req.method === 'GET' && recordsPath) {
         if (!chain) return send(res, 200, { seq: 0, records: [] })
         const since = Number(url.searchParams.get('since')) || 0
-        const records = [...chain.records.values()].filter((r) => r.seq > since).sort((a, b) => a.seq - b.seq).slice(0, PAGE)
+        // Optional: only some collections, so a small check doesn't download everything.
+        const only = url.searchParams.has('collections') ? new Set(url.searchParams.get('collections').split(',').slice(0, 50)) : null
+        const records = [...chain.records.values()].filter((r) => r.seq > since && (!only || only.has(r.collection))).sort((a, b) => a.seq - b.seq).slice(0, PAGE)
         const seq = records.length === PAGE ? records[records.length - 1].seq : chain.seq
         return send(res, 200, { seq, records, more: records.length === PAGE })
       }
