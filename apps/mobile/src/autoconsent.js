@@ -53,13 +53,29 @@ export const AUTOCONSENT_JS = String.raw`(function(){
   var ACCEPT = /accept|agree|allow|got\s*it|ok(ay)?\b|akzeptieren|zustimmen|accepter|aceptar|accetta|akkoord|aceitar|akceptuj|godkänn|tillad|hyväksy/i;
   function label(el){ return ((el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '') + '').replace(/\s+/g, ' ').trim() }
   function buttons(root){ return qa('button,[role=button],input[type=button],input[type=submit],a[role=button],a.button,a[class*=btn],a[class*=button]', root).filter(vis) }
-  function findReject(root){
+  function findReject(root, ok){
     var list = buttons(root);
     for (var i = 0; i < list.length; i++) {
       var t = label(list[i]);
-      if (t && t.length < 60 && REJECT.test(t) && !/accept\s+all/i.test(t)) return list[i];
+      if (t && t.length < 60 && REJECT.test(t) && !/accept\s+all/i.test(t) && (!ok || ok(list[i], root))) return list[i];
     }
     return null;
+  }
+
+  // "No thanks" and "Decline" are also on newsletter, sign-up and permission
+  // pop-ups. So the words right around the button must be about cookies.
+  var COOKIES = /\bcookies?\b|\bgdpr\b|\bccpa\b|\bdsgvo\b|\bkakor\b|informasjonskaps|eväste|ciasteczk/i;
+  var CONSENT = /consent|einwilligung|consenso|consentimiento|consentimento|toestemming|zgod|samtycke|samtykke|suostumus/i;
+  var TRACKING = /tracking|personal data|personali[sz]ed (ads|content)|advertising|vendors|partners|datenschutz|données|datos|dati personali|dados|persoonsgegevens/i;
+  var OTHER = /newsletter|subscribe|sign\s?up|create (an |your )?account|notifications?\b|your location|microphone|camera|terms of service/i;
+  function aboutCookies(text){ return (COOKIES.test(text) || (CONSENT.test(text) && TRACKING.test(text))) && !OTHER.test(text) }
+  function inCookieNotice(btn, box){
+    for (var el = btn.parentElement; el; el = el.parentElement) {
+      var text = label(el), words = buttons(el).reduce(function(s, b){ return s.replace(label(b), ' ') }, text).trim();
+      if (words.length >= 20) return text.length < 6000 && aboutCookies(text) && !qa('input[type=password],input[type=email]', el).some(vis);
+      if (el === box || el === document.body) return false;
+    }
+    return false;
   }
 
   var RULES = [
@@ -114,16 +130,16 @@ export const AUTOCONSENT_JS = String.raw`(function(){
 
   // Banners from tools not listed above: containers that look like consent
   // notices, then their "reject" button.
-  var BANNER = '[id*=cookie i],[class*=cookie i],[id*=consent i],[class*=consent i],[id*=gdpr i],[class*=gdpr i],[aria-label*=cookie i],[aria-label*=consent i],[role=dialog],[role=alertdialog]';
+  var BANNER = '[id*=cookie i],[class*=cookie i],[id*=consent i],[class*=consent i],[id*=gdpr i],[class*=gdpr i],[aria-label*=cookie i],[aria-label*=consent i]';
   function tryGeneric(){
-    var boxes = qa(BANNER).filter(function(el){ return vis(el) && /cookie|consent|gdpr|privacy|datenschutz|cookies|tracking/i.test((el.innerText || '').slice(0, 2000)) });
+    var boxes = qa(BANNER).filter(function(el){ return el !== document.documentElement && el !== document.body && vis(el) });
     for (var i = 0; i < boxes.length; i++) {
-      var b = findReject(boxes[i]);
+      var b = findReject(boxes[i], inCookieNotice);
       if (b) { click(b); post('generic', 'rejected'); return true }
     }
     // Inside a consent tool's own frame (e.g. Sourcepoint), the whole page is the banner.
     if (window !== window.top && /consent|privacy|cmp|sourcepoint|cookie/i.test(location.href)) {
-      var fb = firstVisible('button.sp_choice_type_13,button[title="Reject All"],button[title="Reject all"]') || findReject(document);
+      var fb = firstVisible('button.sp_choice_type_13,button[title="Reject All"],button[title="Reject all"]') || findReject(document.body, inCookieNotice);
       if (fb) { click(fb); post('frame', 'rejected'); return true }
     }
     return false;

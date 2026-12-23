@@ -11,15 +11,51 @@ function dir() {
   return app.getPath('userData')
 }
 
+// Files that couldn't be read at startup: [{ file, backup }] (backup = where the original was kept).
+const problems = []
+
+/** A name next to `file` that isn't taken: x.json.bak, x.json.2.bak, … */
+function backupName(file) {
+  let name = `${file}.bak`
+  for (let i = 2; fs.existsSync(name); i++) name = `${file}.${i}.bak`
+  return name
+}
+
 class JsonFile {
   constructor(name, defaults) {
     this.file = path.join(dir(), name)
     this.timer = null
+    this.unread = false // the file on disk holds something we couldn't read
+    this.data = structuredClone(defaults)
+    let text
     try {
-      this.data = { ...defaults, ...JSON.parse(fs.readFileSync(this.file, 'utf8')) }
-    } catch {
-      this.data = structuredClone(defaults)
+      text = fs.readFileSync(this.file, 'utf8')
+      const saved = JSON.parse(text)
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('not a JSON object')
+      Object.assign(this.data, saved)
+    } catch (err) {
+      if (err.code === 'ENOENT') return
+      this.unread = true
+      console.error(`Couldn't read ${this.file}: ${err.message}`)
+      this.keepUnread()
     }
+  }
+
+  /** Move a file we couldn't read out of the way. It's never overwritten; throws if it can't be moved. */
+  keepUnread() {
+    if (!this.unread) return
+    const backup = backupName(this.file)
+    try {
+      fs.renameSync(this.file, backup)
+    } catch (err) {
+      if (err.code !== 'ENOENT') {
+        if (!this.stuck) problems.push((this.stuck = { file: this.file, backup: '' }))
+        return
+      }
+    }
+    this.unread = false
+    if (this.stuck) this.stuck.backup = backup
+    else problems.push({ file: this.file, backup })
   }
 
   save() {
@@ -29,9 +65,18 @@ class JsonFile {
 
   flush() {
     clearTimeout(this.timer)
+    this.keepUnread()
+    if (this.unread) return // still can't be read or moved: leave it alone
     const tmp = `${this.file}.tmp`
     fs.mkdirSync(path.dirname(this.file), { recursive: true })
-    fs.writeFileSync(tmp, JSON.stringify(this.data))
+    // On disk before the rename, or a power cut could leave an empty file.
+    const fd = fs.openSync(tmp, 'w')
+    try {
+      fs.writeFileSync(fd, JSON.stringify(this.data))
+      fs.fsyncSync(fd)
+    } finally {
+      fs.closeSync(fd)
+    }
     fs.renameSync(tmp, this.file)
   }
 }
@@ -231,4 +276,4 @@ const history = {
   },
 }
 
-module.exports = { settings, records, secrets, putRecord, liveRecords, onLocalChange, memory, history, JsonFile }
+module.exports = { settings, records, secrets, putRecord, liveRecords, onLocalChange, memory, history, JsonFile, problems }

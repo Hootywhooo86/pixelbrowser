@@ -6,7 +6,6 @@
 
 import { Platform } from 'react-native'
 import { requireOptionalNativeModule } from 'expo'
-import { siteOf } from '@pixelbrowser/shields-core'
 import { getState, update, useStore } from './store'
 import { getSite, hostKey } from './site-settings'
 
@@ -21,10 +20,48 @@ const hostOf = (url) => {
   }
 }
 
-/** The site a page belongs to ("shop.example.co.uk" -> "example.co.uk"). */
+// Endings under which anyone can have a site of their own: a.github.io and
+// b.github.io are strangers. When in doubt an ending belongs here: then less
+// is forgotten, never someone else's site.
+const SHARED = new Set(
+  `github.io gitlab.io bitbucket.io githubpreview.dev github.dev gitpod.io vercel.app vercel.dev now.sh netlify.app pages.dev workers.dev r2.dev trycloudflare.com
+  herokuapp.com herokussl.com onrender.com fly.dev railway.app up.railway.app surge.sh glitch.me repl.co replit.app replit.dev stackblitz.io webcontainer.io codesandbox.io csb.app deno.dev val.run bolt.host lovable.app
+  web.app firebaseapp.com appspot.com run.app a.run.app cloudfunctions.net googleusercontent.com translate.goog withgoogle.com azurewebsites.net azurestaticapps.net cloudapp.net cloudapp.azure.com core.windows.net blob.core.windows.net web.core.windows.net azureedge.net azurefd.net
+  amazonaws.com s3.amazonaws.com cloudfront.net elasticbeanstalk.com amplifyapp.com awsapprunner.com on.aws lambda-url.us-east-1.on.aws digitaloceanspaces.com ondigitalocean.app linodeobjects.com backblazeb2.com
+  blogspot.com wordpress.com weebly.com wixsite.com wixstudio.io editorx.io squarespace.com webflow.io framer.app framer.website framer.ai carrd.co strikingly.com jimdofree.com jimdosite.com webnode.page yolasite.com ucoz.com ucoz.net
+  myshopify.com shopifypreview.com mybigcommerce.com bigcartel.com gumroad.com itch.io ghost.io notion.site super.site gitbook.io readthedocs.io readme.io zendesk.com freshdesk.com atlassian.net sharepoint.com onmicrosoft.com force.com my.site.com salesforce-sites.com lightning.force.com hubspotpagebuilder.com hs-sites.com
+  neocities.org nfshost.com altervista.org free.fr 000webhostapp.com infinityfreeapp.com rf.gd epizy.com byethost.com tripod.com angelfire.com dreamwidth.org 
+  duckdns.org no-ip.org ddns.net hopto.org zapto.org sytes.net dyndns.org ngrok.io ngrok.app ngrok-free.app ngrok.dev loca.lt serveo.net localtunnel.me ts.net synology.me myqnapcloud.com
+  hf.space streamlit.app gradio.live shinyapps.io kaggleusercontent.com bubbleapps.io softr.app glide.page retool.com airtableusercontent.com
+  uk.com us.com eu.com de.com gb.net gb.com jpn.com za.com br.com cn.com ru.com sa.com se.net co.com eu.org pp.ua in.net edu.pl
+  asso.fr gouv.fr tm.fr k12.us lib.us pvt.k12.us parliament.uk nhs.uk police.uk
+  id.au id.lv web.id web.za web.tr web.ve me.uk me.ke me.tz art.br adv.br blog.br pro.br eng.br store.ro police.uk tv.br law.za name.my name.tr
+  priv.no kommune.no gv.at qc.ca on.ca bc.ca ab.ca mb.ca nb.ca nf.ca nl.ca ns.ca nt.ca nu.ca pe.ca sk.ca yk.ca gc.ca
+  msk.ru spb.ru waw.pl com.pl net.pl org.pl vic.edu.au nsw.edu.au qld.edu.au wa.edu.au sa.edu.au tas.edu.au act.edu.au nt.edu.au vic.gov.au nsw.gov.au qld.gov.au wa.gov.au sa.gov.au tas.gov.au act.gov.au nt.gov.au`
+    .split(/\s+/)
+)
+// Second parts that are never a site by themselves under a country ending (co.uk, com.au, or.jp…).
+const COUNTRY_SECOND = /^(ac|asn|asso|co|com|coop|csiro|ed|edu|gen|go|gob|gok|gouv|gov|govt|gub|gv|idf|idv|ind|inf|int|iwi|k12|kiwi|lg|ltd|maori|mil|muni|ne|net|nhs|nom|or|org|parliament|plc|res|sch|school|sci)$/
+const JP_PLACES = /^(aichi|akita|aomori|chiba|ehime|fukui|fukuoka|fukushima|gifu|gunma|hiroshima|hokkaido|hyogo|ibaraki|ishikawa|iwate|kagawa|kagoshima|kanagawa|kochi|kumamoto|kyoto|mie|miyagi|miyazaki|nagano|nagasaki|nara|niigata|oita|okayama|okinawa|osaka|saga|saitama|shiga|shimane|shizuoka|tochigi|tokushima|tokyo|tottori|toyama|wakayama|yamagata|yamaguchi|yamanashi|kawasaki|kitakyushu|kobe|nagoya|sapporo|sendai|yokohama)$/
+
+/** The site a host belongs to: "shop.example.co.uk" -> "example.co.uk", "me.github.io" -> itself. */
+export function ownSite(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/\.$/, '').replace(/^www\.(?=[^.]+\.)/, '')
+  const parts = host.split('.')
+  if (parts.length < 3 || /^[\d.]+$/.test(host) || host.includes(':')) return host
+  const [second, top] = parts.slice(-2)
+  let ending = 1
+  if (top.length === 2 && COUNTRY_SECOND.test(second)) ending = 2
+  if (top === 'jp' && JP_PLACES.test(second)) ending = 3 // shop.shibuya.tokyo.jp
+  if (top === 'us' && second.length === 2) ending = 3 // ci.somewhere.ca.us
+  for (let n = 2; n <= Math.min(5, parts.length); n++) if (SHARED.has(parts.slice(-n).join('.'))) ending = Math.max(ending, n)
+  return parts.slice(-Math.min(parts.length, ending + 1)).join('.')
+}
+
+/** The site of a page's address, or ''. */
 export const siteKeyOf = (url) => {
   const h = hostOf(url)
-  return h ? siteOf(h) : ''
+  return h ? ownSite(h) : ''
 }
 
 // ---------- forget when closed ----------
@@ -35,7 +72,7 @@ export const forgetSupported = () => !!native?.forgetSite
 export function forgetsOnClose(url) {
   const host = hostOf(url)
   if (!host) return false
-  return !!(getSite(host).forget || getSite(siteOf(host)).forget)
+  return !!(getSite(host).forget || getSite(ownSite(host)).forget)
 }
 
 /**
@@ -45,25 +82,43 @@ export function forgetsOnClose(url) {
 export function noteVisit(url) {
   if (!forgetsOnClose(url)) return
   const host = hostOf(url)
-  const site = siteOf(host)
+  const site = ownSite(host)
   const cur = getState().forgetVisited?.[site] || []
   if (cur.includes(host)) return
   update((s) => (s.forgetVisited = { ...(s.forgetVisited || {}), [site]: [...cur, host].slice(-20) }))
 }
 
+const hostFrom = (urlOrHost) => (/^[^/:?#\s]+(:\d+)?$/.test(urlOrHost || '') ? urlOrHost.toLowerCase().replace(/:\d+$/, '') : hostOf(urlOrHost))
+
+/**
+ * The hosts forgetting this page's site signs you out of, the site itself
+ * first: ['example.com', 'shop.example.com']. Sign-ins shared across the whole
+ * site go too. Show this before calling forgetSiteNow. [] when there's nothing to forget.
+ */
+export function forgetScope(urlOrHost) {
+  const host = hostFrom(urlOrHost)
+  if (!host) return []
+  const site = ownSite(host)
+  const visited = Object.values(getState()?.forgetVisited || {}).flat().filter((h) => ownSite(h) === site)
+  return [...new Set([site, host, ...visited])]
+}
+
 /** Wipes one site's cookies and storage now. Returns the number of cookies removed, or -1. */
 export function forgetSiteNow(urlOrHost) {
-  const host = /^[a-z]+:/i.test(urlOrHost) ? hostOf(urlOrHost) : String(urlOrHost || '').toLowerCase()
+  const host = hostFrom(urlOrHost)
   if (!host || !native?.forgetSite) return -1
-  const site = siteOf(host)
-  const hosts = [...new Set([host, ...(getState().forgetVisited?.[site] || [])])]
+  const site = ownSite(host)
+  const hosts = forgetScope(host)
   let n = -1
   try {
     n = native.forgetSite(hosts, site)
   } catch {}
   update((s) => {
-    const next = { ...(s.forgetVisited || {}) }
-    delete next[site]
+    const next = {}
+    for (const [k, list] of Object.entries(s.forgetVisited || {})) {
+      const left = list.filter((h) => ownSite(h) !== site)
+      if (left.length) next[k] = left
+    }
     s.forgetVisited = next
   })
   return n
@@ -83,7 +138,8 @@ try{navigator.serviceWorker&&navigator.serviceWorker.getRegistrations().then(fun
 export function forgetClosedSites(openUrls) {
   const open = new Set(openUrls.map(siteKeyOf).filter(Boolean))
   const gone = []
-  for (const site of Object.keys(getState().forgetVisited || {})) {
+  // By host, not by key: older versions filed all of github.io under one key.
+  for (const site of new Set(Object.values(getState().forgetVisited || {}).flat().map(ownSite))) {
     if (open.has(site)) continue
     forgetSiteNow(site)
     gone.push(site)

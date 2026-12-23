@@ -23,12 +23,8 @@ export async function saveAISettings({ provider, model, baseUrl, apiKey }) {
   // Mirror to the synced settings collection (keys only leave if the user opted in).
   const { ai } = getState()
   putRecord('settings', 'ai', { provider: ai.provider, providers: ai.providers })
-  const keys = {}
-  for (const id of Object.keys(PROVIDERS)) {
-    const k = await getSecret(`apiKey:${id}`)
-    if (k) keys[id] = k
-  }
-  putRecord('settings', 'ai-keys', keys)
+  // The record only says "keys changed"; sync.js reads them from SecureStore when it uploads.
+  putRecord('settings', 'ai-keys', { stripped: true })
 }
 
 /**

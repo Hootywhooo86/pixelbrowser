@@ -31,6 +31,7 @@ export default function SharingScreen({ visible, onClose, onOpen }) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [perm, requestPerm] = useCameraPermissions()
+  useStore((s) => s.passwordIndex)
   const logins = kind === 'passwords' ? loginIndex() : []
 
   const run = async (fn) => {

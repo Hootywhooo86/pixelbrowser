@@ -44,29 +44,67 @@ function client() {
   return new SyncClient({ server: cfg().server, code: code(), deviceId: store.settings.data.deviceId })
 }
 
+// ---------- passwords, addresses, cards and 2FA codes ----------
+// Their records only say { stripped: true }; the real data is read from the
+// vault when it's uploaded. (vault.js needs store.js first, so it's loaded late.)
+
+const vault = () => require('./vault')
+const SECRETS = {
+  passwords: { on: 'syncPasswords', get: (id) => vault().getLogin(id) },
+  addresses: { on: 'syncPasswords', get: (id) => vault().listAddresses().find((x) => x.id === id) },
+  cards: { on: 'syncCards', get: (id) => vault().listCards().find((x) => x.id === id) },
+  totp: { on: 'syncPasswords', get: (id) => vault().getTotp(id) },
+}
+const isOn = (c) => !!store.settings.data.vault?.[SECRETS[c].on]
+
+/** The real data behind a stripped record, or null if this computer doesn't have it. */
+function expand(collection, r) {
+  const v = SECRETS[collection]?.get(r.id)
+  // A newer version exists on another device but never got here: ours would undo it.
+  if (!v || (r.deviceId !== store.settings.data.deviceId && (v.updatedAt || 0) < r.updatedAt)) return null
+  const { id, ...data } = v
+  return data
+}
+
+/** Make sure every saved secret has a record, and upload them all with the next sync. */
+function prepareSecrets() {
+  const me = store.settings.data.deviceId
+  const on = Object.keys(SECRETS).filter(isOn)
+  for (const c of on) {
+    const saved = c === 'passwords' ? vault().loginIndex() : c === 'cards' ? vault().cardIndex() : c === 'totp' ? vault().totpIndex() : vault().listAddresses()
+    for (const { id, updatedAt = 1 } of saved) {
+      const r = store.records.data[c][id]
+      // Keep the time it was really saved, so a newer edit from another device still wins.
+      if (!r || updatedAt > r.updatedAt) store.records.data[c][id] = { id, updatedAt, deviceId: me, deleted: false, data: { stripped: true } }
+    }
+  }
+  cfg().resend = on
+  store.records.save()
+}
+
 async function qrFor(c) {
   return QRCode.toDataURL(syncQrPayload(c, cfg().server), { margin: 1, scale: 6, color: { dark: '#0b0b16', light: '#f4f1ff' } })
 }
 
-async function create(server) {
+async function startChain(server, c) {
+  await running // a round for the old chain must not write into the new one
   cfg().server = server.trim()
-  const c = createSyncCode()
   store.secrets.set('syncCode', c)
-  cfg().cursor = 0
-  cfg().lastPushedAt = 0
+  Object.assign(cfg(), { cursor: 0, lastPushedAt: 0, retry: [] })
+  prepareSecrets()
   store.settings.save()
   await syncNow()
+}
+
+async function create(server) {
+  const c = createSyncCode()
+  await startChain(server, c)
   return { code: c, qr: await qrFor(c) }
 }
 
 async function join(server, c) {
   if (!isValidSyncCode(c)) throw new Error('That sync code is not valid. Check the 24 words.')
-  cfg().server = server.trim()
-  store.secrets.set('syncCode', c.trim().toLowerCase().replace(/\s+/g, ' '))
-  cfg().cursor = 0
-  cfg().lastPushedAt = 0
-  store.settings.save()
-  await syncNow()
+  await startChain(server, c.trim().toLowerCase().replace(/\s+/g, ' '))
   return status()
 }
 
@@ -77,6 +115,7 @@ async function showCode() {
 }
 
 async function leave({ wipe = false } = {}) {
+  await running
   if (wipe && code()) await client().wipe().catch(() => {})
   store.secrets.set('syncCode', '')
   cfg().cursor = 0
@@ -97,14 +136,19 @@ function syncNow() {
   if (running) return running
   running = (async () => {
     try {
+      const { resend = [], retry = [] } = cfg()
       const result = await syncOnce({
         client: client(),
         data: store.records.data,
         deviceId: store.settings.data.deviceId,
         cursor: cfg().cursor,
         lastPushedAt: cfg().lastPushedAt,
-        skip: (collection, r) => collection === 'settings' && r.id === 'ai-keys' && !cfg().syncKeys,
+        skip: (collection, r) => (collection === 'settings' && r.id === 'ai-keys' && !cfg().syncKeys) || (!!SECRETS[collection] && !r.deleted && !isOn(collection)),
+        expand,
+        force: (collection, r) => resend.includes(collection) || retry.includes(`${collection}/${r.id}`),
       })
+      cfg().resend = []
+      cfg().retry = result.failed.slice(0, 500) // couldn't be read just now; sent next time
       cfg().cursor = result.cursor
       cfg().lastPushedAt = result.lastPushedAt
       cfg().lastSyncAt = Date.now()
@@ -124,6 +168,13 @@ function syncNow() {
 }
 
 function start() {
+  // Versions up to 0.6.5 could upload passwords as empty records after leaving
+  // and rejoining. Send the real ones once.
+  if (!cfg().healed) {
+    if (code()) prepareSecrets()
+    cfg().healed = true
+    store.settings.save()
+  }
   clearInterval(timer)
   timer = setInterval(() => syncNow().catch(() => {}), AUTO_SYNC_MS)
   syncNow().catch(() => {})

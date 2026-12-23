@@ -7,7 +7,7 @@ import { PButton } from '../ui'
 import { C, px, sys } from '../theme'
 
 const WORDS = {
-  offline: ["You're offline", () => "Bit Browser can't reach the internet. Check Wi-Fi or mobile data, then try again."],
+  offline: ["You're offline", () => "Bit Browser can't reach the internet. Check Wi-Fi or mobile data. The page opens by itself when you're back."],
   notfound: ["Can't find that site", (h) => `There's no site at ${h}. Check the spelling, or search for it.`],
   timeout: ['That took too long', (h) => `${h} didn't answer in time. It may be busy. Try again in a moment.`],
   certificate: ["This site isn't safe to open", (h) => `${h} couldn't prove who it is, so someone could be pretending to be it. It's best to go back.`],
@@ -36,21 +36,19 @@ export default function ErrorPage({ kind = 'other', host = '', detail, onRetry, 
   const scene = box ? (box.height < 380 ? 0 : box.height < 560 ? 236 : 312) : 0
   return (
     <View style={[st.wrap, style]} onLayout={(e) => setBox(e.nativeEvent.layout)}>
-      {box ? (
-        <ScrollView contentContainerStyle={{ flexGrow: 1 }} bounces={false}>
-          {scene ? <Scene time="night" width={box.width} height={scene} cut={scene === 312 ? 30 : 66} globe={false} bitter="error" bigBitter /> : null}
-          <View style={st.body}>
-            <Text style={st.title} accessibilityRole="header">{title}</Text>
-            <Text style={st.text}>{text(host || 'this site')}</Text>
-            {detail ? <Text style={st.detail} numberOfLines={2}>{detail}</Text> : null}
-            <View style={st.actions}>
-              {list.map(([label, fn], i) => (
-                <PButton key={label} hot={i === 0} label={label} onPress={fn} />
-              ))}
-            </View>
+      <ScrollView contentContainerStyle={{ flexGrow: 1 }} bounces={false}>
+        {scene ? <Scene time="night" width={box.width} height={scene} cut={scene === 312 ? 30 : 66} globe={false} bitter="error" bigBitter /> : null}
+        <View style={st.body}>
+          <Text style={st.title} accessibilityRole="header">{title}</Text>
+          <Text style={st.text}>{text(host || 'this site')}</Text>
+          {detail ? <Text style={st.detail} numberOfLines={2}>{detail}</Text> : null}
+          <View style={st.actions}>
+            {list.map(([label, fn], i) => (
+              <PButton key={label} hot={i === 0} label={label} onPress={fn} />
+            ))}
           </View>
-        </ScrollView>
-      ) : null}
+        </View>
+      </ScrollView>
     </View>
   )
 }

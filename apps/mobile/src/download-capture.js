@@ -6,8 +6,11 @@
 //
 // Messages posted to the app:
 //   { __bitFile: { id, name, mime, size, index, total, chunk } }   base64 chunks
-//   { __bitDownload: { url, filename, needsNative: true, cookie, referer, userAgent } }
+//   { __bitDownload: { url, filename, needsNative: true, referer, userAgent } }
 //   { __bitDownloadError: { url, message } }
+//
+// The page's cookies are never put in a message: the app asks the web view for
+// the ones that belong to the file's own address (see startDownload).
 
 const SCRIPT = String.raw`(function(){
   if (window.__bitDl) return; window.__bitDl = true;
@@ -122,7 +125,7 @@ const SCRIPT = String.raw`(function(){
         if (m.type === 'attributes') { if (/^(IFRAME|EMBED|OBJECT)$/.test(m.target.tagName)) checkFrame(m.target); return }
         m.addedNodes && m.addedNodes.forEach(function(n){ if (!n.tagName) return; if (/^(IFRAME|EMBED|OBJECT)$/.test(n.tagName)) checkFrame(n); else if (n.querySelectorAll) n.querySelectorAll('iframe,embed,object').forEach(checkFrame) });
       });
-    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'data'] });
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'data'] });
   } catch (e) {}
   function abs(u){ try { return new URL(u, location.href).href } catch (e) { return String(u || '') } }
   function pathOf(u){ try { return new URL(u).pathname } catch (e) { return String(u || '').split(/[?#]/)[0] } }
@@ -164,7 +167,7 @@ const SCRIPT = String.raw`(function(){
     reader.readAsDataURL(blob);
   }
   function native(url, filename){
-    post({ __bitDownload: { url: url, filename: filename || '', needsNative: true, cookie: document.cookie || '', referer: location.href, userAgent: navigator.userAgent } });
+    post({ __bitDownload: { url: url, filename: filename || '', needsNative: true, referer: location.href, userAgent: navigator.userAgent } });
   }
   var busy = {};
   function grab(url, filename){
@@ -221,15 +224,18 @@ const SCRIPT = String.raw`(function(){
     frame.style.cssText = 'position:fixed;width:1px;height:1px;left:-9999px;top:0;border:0;opacity:0';
     frame.setAttribute('aria-hidden', 'true');
     (document.body || document.documentElement).appendChild(frame);
-    var fw = frame.contentWindow, closed = false, done = false, seen = {};
-    var doc = function(){ try { return frame.contentWindow.document } catch (e) { return null } };
+    var fw = frame.contentWindow, closed = false, done = false, seen = {}, real = null;
+    var doc = function(){ try { return real ? real.document : frame.contentWindow.document } catch (e) { return null } };
     var finish = function(){ done = true };
     // A real pop-up for a page that sends this window to an ordinary link
     // (often a sign-in), so it keeps window.opener.
     var go = function(u){
       u = abs(u); log('pop-up sent to', u);
       if (isFileUrl(u) || PDFISH.test(u) || FILEISH.test(u) || blobs[u]) { finish(); return grab(u) }
-      closed = true; finish(); open.call(window, u);
+      // From here on this object speaks for the real window: a sign-in page
+      // checks "closed" to see if you gave up.
+      finish(); real = open.call(window, u); if (!real) closed = true;
+      try { frame.remove() } catch (e) {}
     };
     function scan(){
       var d = doc(); if (!d || done) return;
@@ -256,6 +262,7 @@ const SCRIPT = String.raw`(function(){
     var handler = {
       get: function(t, prop){
         if (typeof prop === 'string' && !asked['g' + prop] && Object.keys(asked).length < 40) { asked['g' + prop] = 1; log('pop-up read ' + prop, '') }
+        if (real) { var rv; try { rv = real[prop] } catch (e) { return undefined } return typeof rv === 'function' ? rv.bind(real) : rv }
         if (prop === 'location') return loc;
         if (prop === 'closed') return closed;
         if (prop === 'close') return function(){ closed = true; setTimeout(function(){ if (!done) scan(); try { frame.remove() } catch (e) {} }, 1500) };
@@ -270,6 +277,7 @@ const SCRIPT = String.raw`(function(){
       },
       set: function(t, prop, value){
         log('pop-up set ' + String(prop), String(value).slice(0, 120));
+        if (real) { try { real[prop] = value } catch (e) {} return true }
         if (prop === 'location') { go(value); return true }
         try { frame.contentWindow[prop] = value } catch (e) {}
         return true;
@@ -284,9 +292,10 @@ const SCRIPT = String.raw`(function(){
     var url = u ? abs(u) : '';
     log('window.open ' + [arguments[1], arguments[2]].filter(Boolean).join(' '), url || '(blank)');
     if (url && isFileUrl(url)) { grab(url); return fakeWindow() }
-    // The app shows one page per tab, so a blank pop-up can't exist; hand back
-    // a stand-in that catches the file the page then sends to it.
-    if (!url || url === 'about:blank') return fakeWindow();
+    // Right after "Download label", "Print"…: hand back a stand-in that catches
+    // the file the page then sends to it. Any other blank pop-up (sign-ins,
+    // payments) is a real one, in its own tab.
+    if ((!url || url === 'about:blank') && recentDownloadTap(20000)) return fakeWindow();
     return open.apply(window, arguments);
   };
 })();`

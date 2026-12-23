@@ -189,39 +189,94 @@ export function parseSyncQr(text) {
 
 // ---------- one full sync round (shared by desktop and mobile) ----------
 
+/** A secret kept elsewhere (Keychain, vault): the record only says it exists. */
+export const isStripped = (r) => !!r && !r.deleted && !!r.data && r.data.stripped === true
+
 /**
- * Upload this device's changes, then download and merge everyone else's.
+ * Download and merge everyone else's changes, then upload this device's.
+ *
+ * Downloading first means an old copy here never replaces a newer one on the
+ * server. On the first round of a chain (cursor and lastPushedAt both 0) every
+ * record the chain doesn't have yet is uploaded, whoever wrote it.
+ *
+ * Records whose secret lives elsewhere have data { stripped: true }. They are
+ * never uploaded like that: `expand` supplies the real data, or the record
+ * stays home and is listed in `failed`. Stripped records an older app put on
+ * the server are ignored, and replaced with the real one if we have it.
  *
  * @param {object} opts
  * @param {SyncClient} opts.client
- * @param {object} opts.data         { [collection]: { [id]: record } } — merged in place
+ * @param {object} opts.data         { [collection]: { [id]: record } }; updated in place, so writes made meanwhile are kept; the records themselves are never edited
  * @param {string} opts.deviceId
  * @param {number} opts.cursor       server seq we have seen
  * @param {number} opts.lastPushedAt local time of the last upload
  * @param {(collection: string, record: object) => boolean} [opts.skip] records never to upload
- * @returns {Promise<{ cursor: number, lastPushedAt: number, changed: string[] }>}
+ * @param {(collection: string, record: object) => (object|null|Promise<object|null>)} [opts.expand] real data for a stripped record
+ * @param {(collection: string, record: object) => boolean} [opts.force] records to upload again even if they aren't new
+ * @returns {Promise<{ cursor: number, lastPushedAt: number, changed: string[], failed: string[] }>} failed: 'collection/id' that couldn't be read
  */
-export async function syncOnce({ client, data, deviceId, cursor = 0, lastPushedAt = 0, skip = () => false }) {
+export async function syncOnce({ client, data, deviceId, cursor = 0, lastPushedAt = 0, skip = () => false, expand = async () => null, force = () => false }) {
   const startedAt = Date.now()
+  const first = !cursor && !lastPushedAt
+  const { seq, records } = await client.pull(cursor)
+
+  const changed = []
+  const onServer = new Map() // 'collection/id' -> pulled record
+  const repair = new Set()
+  for (const collection of COLLECTIONS) {
+    const incoming = []
+    for (const { collection: c, ...r } of records) {
+      if (c !== collection) continue
+      const mine = data[collection]?.[r.id]
+      if (isStripped(r)) {
+        if (mine && !mine.deleted && mine.updatedAt >= r.updatedAt) repair.add(`${c}/${r.id}`)
+        continue
+      }
+      onServer.set(`${c}/${r.id}`, r)
+      // Our own writes come back too; they only matter if this device lost them.
+      if (r.deviceId !== deviceId || !mine) incoming.push(r)
+    }
+    if (!incoming.length) continue
+    const { merged, changed: ids } = mergeRecords(data[collection], incoming)
+    // The repaired version of a record that once arrived empty has the same time.
+    for (const r of incoming) {
+      if (!r.deleted && isStripped(merged[r.id]) && merged[r.id].updatedAt === r.updatedAt) {
+        merged[r.id] = r
+        ids.push(r.id)
+      }
+    }
+    if (!ids.length) continue
+    data[collection] = data[collection] || {}
+    for (const id of ids) data[collection][id] = merged[id]
+    changed.push(collection)
+  }
+
+  const wanted = (collection, r) => {
+    const key = `${collection}/${r.id}`
+    if (repair.has(key) || force(collection, r)) return true
+    if (r.deviceId === deviceId && r.updatedAt > lastPushedAt) return true
+    if (!first || collection === 'tabs') return false
+    const theirs = onServer.get(key)
+    return !theirs || newer(r, theirs)
+  }
   const outgoing = []
+  const failed = []
   for (const collection of COLLECTIONS) {
     for (const r of Object.values(data[collection] || {})) {
-      if (r.deviceId === deviceId && r.updatedAt > lastPushedAt && !skip(collection, r)) outgoing.push({ collection, ...r })
+      if (!wanted(collection, r) || skip(collection, r)) continue
+      if (!isStripped(r)) {
+        outgoing.push({ collection, ...r })
+        continue
+      }
+      let real = null
+      try {
+        real = await expand(collection, r)
+      } catch {}
+      if (real && !real.stripped) outgoing.push({ collection, ...r, data: real })
+      else failed.push(`${collection}/${r.id}`)
     }
   }
   for (let i = 0; i < outgoing.length; i += 500) await client.push(outgoing.slice(i, i + 500))
-
-  const { seq, records } = await client.pull(cursor)
-  const changed = []
-  for (const collection of COLLECTIONS) {
-    const incoming = records
-      .filter((r) => r.collection === collection && r.deviceId !== deviceId)
-      .map(({ collection: _c, ...r }) => r)
-    if (!incoming.length) continue
-    const { merged, changed: ids } = mergeRecords(data[collection], incoming)
-    data[collection] = merged
-    if (ids.length) changed.push(collection)
-  }
-  return { cursor: seq, lastPushedAt: startedAt, changed }
+  return { cursor: seq, lastPushedAt: startedAt, changed, failed }
 }
 export { createShareCode, deriveShareKeys, sharePayload, parseSharePayload, ShareClient, syncShare, shareCollection, SHARE_KINDS } from './sharing.js'

@@ -9,9 +9,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import * as FileSystem from 'expo-file-system/legacy'
 import * as IntentLauncher from 'expo-intent-launcher'
 import * as Sharing from 'expo-sharing'
+import { requireOptionalNativeModule } from 'expo'
+import { fetch as nativeFetch } from 'expo/fetch'
 
 const KEY = 'pixel-downloads-v1'
 const DIR = `${FileSystem.documentDirectory}downloads/`
+// Files from private tabs: listed until the app closes, then gone.
+const PRIVATE_DIR = `${FileSystem.cacheDirectory}private-downloads/`
 
 const FILE_EXT = /\.(apk|aab|zip|pdf|exe|dmg|deb|appimage|mp3|mp4|mov|m4a|wav|docx?|xlsx?|pptx?|csv|7z|rar|tar|gz|tgz|bz2|xz|iso|msi|epub)$/i
 
@@ -40,7 +44,9 @@ const MIME = {
 }
 
 let items = []
+let loading = null
 let loaded = false
+let unreadable = false
 let version = 0
 const listeners = new Set()
 const tasks = new Map() // id -> DownloadResumable
@@ -51,7 +57,8 @@ function emit() {
 }
 
 function persist() {
-  AsyncStorage.setItem(KEY, JSON.stringify(items)).catch(() => {})
+  if (!loaded || unreadable) return
+  AsyncStorage.setItem(KEY, JSON.stringify(items.filter((d) => !d.private))).catch(() => {})
 }
 
 function patch(id, data) {
@@ -70,15 +77,26 @@ function finished(item) {
 }
 
 async function load() {
-  if (loaded) return
-  loaded = true
+  loading = loading || loadList()
+  return loading
+}
+
+async function loadList() {
+  FileSystem.deleteAsync(PRIVATE_DIR, { idempotent: true }).catch(() => {})
+  let raw = null
   try {
-    const saved = JSON.parse((await AsyncStorage.getItem(KEY)) || '[]')
-    // A download that was running when the app closed can't be resumed.
-    items = saved.map((d) => (d.status === 'downloading' ? { ...d, status: 'failed', error: 'Stopped when the app closed.' } : d))
+    raw = await AsyncStorage.getItem(KEY)
   } catch {
-    items = []
+    unreadable = true // don't write over a list that may be fine
   }
+  try {
+    const saved = JSON.parse(raw || '[]')
+    // A download that was running when the app closed can't be resumed.
+    items = [...items, ...saved.map((d) => (d.status === 'downloading' ? { ...d, status: 'failed', error: 'Stopped when the app closed.' } : d))]
+  } catch {
+    await AsyncStorage.setItem(`${KEY}-damaged`, raw).catch(() => {})
+  }
+  loaded = true
   emit()
 }
 load()
@@ -136,16 +154,23 @@ export function guessFilename(url, contentDisposition) {
   return name || 'download'
 }
 
-async function uniquePath(filename) {
-  await FileSystem.makeDirectoryAsync(DIR, { intermediates: true }).catch(() => {})
+const taken = new Set() // paths handed out, whose file may not exist yet
+
+async function uniquePath(filename, isPrivate) {
+  const dir = isPrivate ? PRIVATE_DIR : DIR
+  await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {})
   const ext = extOf(filename)
   const base = ext ? filename.slice(0, -(ext.length + 1)) : filename
   for (let i = 0; i < 1000; i++) {
     const name = i ? `${base} (${i})${ext ? `.${ext}` : ''}` : filename
-    const info = await FileSystem.getInfoAsync(DIR + encodeURIComponent(name))
-    if (!info.exists) return { name, path: DIR + encodeURIComponent(name) }
+    const path = dir + encodeURIComponent(name)
+    if (taken.has(path)) continue
+    const info = await FileSystem.getInfoAsync(path)
+    if (info.exists || taken.has(path)) continue
+    taken.add(path)
+    return { name, path }
   }
-  return { name: filename, path: DIR + `${Date.now()}-${encodeURIComponent(filename)}` }
+  return { name: filename, path: dir + `${Date.now()}-${encodeURIComponent(filename)}` }
 }
 
 /** True for a PDF download item, a .pdf URL/file name, or the PDF MIME type. */
@@ -167,25 +192,80 @@ export function openPdf(item) {
   else openDownload(item).catch(() => {})
 }
 
-/** Download a file into the app; it appears in the Downloads list. */
-export async function startDownload({ url, filename, mimeType, headers, cookie, referer, userAgent } = {}) {
+/** The web view's cookies for exactly this address ('' if it can't say). */
+function cookieFor(url, isPrivate) {
+  try {
+    return requireOptionalNativeModule('BitShields')?.cookieFor?.(url, !!isPrivate) || ''
+  } catch {
+    return ''
+  }
+}
+
+async function hop(url, method, headers) {
+  const stop = new AbortController()
+  const timer = setTimeout(() => stop.abort(), 8000)
+  try {
+    const res = await nativeFetch(url, { method, headers, redirect: 'manual', credentials: 'omit', signal: stop.signal })
+    return { status: res.status, to: res.headers.get('location') }
+  } finally {
+    clearTimeout(timer)
+    if (method === 'GET') stop.abort() // only the answer's first lines were needed
+  }
+}
+
+/**
+ * Where a signed-in file really is: { url, cookie }. The downloader follows
+ * redirects with the same cookies all the way, so a site's sign-in would go to
+ * whatever other server it points to. Follow them here first, and use each
+ * address's own cookies.
+ */
+async function finalAddress(url, cookie, headers, isPrivate) {
+  let at = { url, cookie }
+  for (let i = 0; i < 6 && at.cookie; i++) {
+    const send = { ...headers, Cookie: at.cookie }
+    let res = null
+    try {
+      res = await hop(at.url, 'HEAD', send)
+      if (res.status === 405 || res.status === 501) res = await hop(at.url, 'GET', send)
+    } catch {}
+    if (!res?.to || res.status < 300 || res.status > 399) break
+    let next
+    try {
+      next = new URL(res.to, at.url)
+    } catch {
+      break
+    }
+    if (!/^https?:$/.test(next.protocol)) break
+    const same = next.origin === new URL(at.url).origin
+    at = { url: next.href, cookie: cookieFor(next.href, isPrivate) || (same ? at.cookie : '') }
+  }
+  return at
+}
+
+/**
+ * Download a file into the app; it appears in the Downloads list. `private`:
+ * from a private tab, so it uses that side's cookies and isn't remembered.
+ */
+export async function startDownload({ url, filename, mimeType, headers, cookie, referer, userAgent, private: isPrivate = false } = {}) {
   await load()
-  const { name, path } = await uniquePath(filename || guessFilename(url))
+  const { name, path } = await uniquePath(filename || guessFilename(url), isPrivate)
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  const item = { id, url, filename: name, size: 0, mimeType: mimeType || mimeFor(name), status: 'downloading', progress: 0, path, startedAt: Date.now(), error: '' }
+  const item = { id, url, filename: name, size: 0, mimeType: mimeType || mimeFor(name), status: 'downloading', progress: 0, path, startedAt: Date.now(), error: '', ...(isPrivate ? { private: true } : {}) }
   items = [item, ...items]
   emit()
   persist()
 
   let lastTick = 0
-  // Send what the page would: its cookies (for signed-in files), where the
-  // link was clicked and the browser's own user agent.
+  // Send what the page would: the file's own cookies (for signed-in files),
+  // where the link was clicked and the browser's own user agent.
   const sendHeaders = { ...(headers || {}) }
-  if (cookie) sendHeaders.Cookie = cookie
   if (referer) sendHeaders.Referer = referer
   if (userAgent) sendHeaders['User-Agent'] = userAgent
+  const from = await finalAddress(url, cookie || cookieFor(url, isPrivate), sendHeaders, isPrivate)
+  if (from.cookie) sendHeaders.Cookie = from.cookie
+  if (!items.some((d) => d.id === id)) return undefined // removed while we were asking
   const wantPdf = isPdf(name) || isPdf(mimeType || '')
-  const task = FileSystem.createDownloadResumable(url, path, { headers: sendHeaders }, ({ totalBytesWritten, totalBytesExpectedToWrite }) => {
+  const task = FileSystem.createDownloadResumable(from.url, path, { headers: sendHeaders }, ({ totalBytesWritten, totalBytesExpectedToWrite }) => {
     const now = Date.now()
     if (now - lastTick < 250) return
     lastTick = now
@@ -223,42 +303,78 @@ export async function startDownload({ url, filename, mimeType, headers, cookie, 
 
 // ---------- files handed over by web pages (blob:, data:, signed-in links) ----------
 
-const incoming = new Map() // id -> { item, parts: [], got }
+const incoming = new Map() // id -> { item, parts: [], got, total, timer }
+const dropped = new Set() // ids given up on, whose late chunks are ignored
+const STALE = 60000 // a page that stops sending for this long won't finish
+const MAX_CHUNKS = 4000 // 256 KB each
+const MAX_CHUNK = 400000
+const MAX_INCOMING = 20
+
+const count = (n, max) => Number.isInteger(n) && n >= 0 && n < max
+
+/** The chunk if it makes sense, else null. Any page can send anything. */
+function goodChunk(msg) {
+  const c = msg?.__bitFile || msg
+  if (!c || typeof c.id !== 'string' || !/^[\w-]{1,64}$/.test(c.id)) return null
+  if (!count(c.total, MAX_CHUNKS + 1) || !count(c.index, c.total)) return null
+  if (typeof c.chunk !== 'string' || c.chunk.length > MAX_CHUNK || !/^[A-Za-z0-9+/]*={0,2}$/.test(c.chunk)) return null
+  return c
+}
+
+function giveUp(id, error) {
+  const entry = incoming.get(id)
+  if (!entry) return
+  clearTimeout(entry.timer)
+  incoming.delete(id)
+  dropped.add(id)
+  if (dropped.size > 200) dropped.delete(dropped.values().next().value)
+  patch(entry.item.id, { status: 'failed', error })
+}
 
 /**
  * Take one { __bitFile } chunk from download-capture.js. When the last chunk
  * arrives the file is written and its finished Downloads item is returned
- * (otherwise null).
+ * (otherwise null, also for messages that make no sense). Pass
+ * { private: true } for a private tab: the file isn't remembered.
  */
-export async function receiveChunk(msg) {
-  const c = msg?.__bitFile || msg
-  if (!c || !c.id || typeof c.chunk !== 'string') return null
+export async function receiveChunk(msg, { private: isPrivate = false } = {}) {
+  const c = goodChunk(msg)
+  if (!c || dropped.has(c.id)) return null
   await load()
   let entry = incoming.get(c.id)
   if (!entry) {
+    if (incoming.size >= MAX_INCOMING) return null
+    const mime = typeof c.mime === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(c.mime.split(';')[0].trim()) ? c.mime : ''
     const name = guessFilename('', `filename="${String(c.name || 'download').replace(/"/g, '')}"`)
-    const { name: unique, path } = await uniquePath(name)
+    const { name: unique, path } = await uniquePath(name, isPrivate)
     if (incoming.has(c.id)) entry = incoming.get(c.id)
     else {
-      const item = { id: `${Date.now()}-${c.id}`, url: '', filename: unique, size: c.size || 0, mimeType: c.mime && c.mime !== 'application/octet-stream' ? c.mime : mimeFor(unique), status: 'downloading', progress: 0, path, startedAt: Date.now(), error: '' }
-      entry = { item, parts: new Array(c.total), got: 0 }
+      const size = Number(c.size) > 0 ? Number(c.size) : 0
+      const item = { id: `${Date.now()}-${c.id}`, url: '', filename: unique, size, mimeType: mime && mime !== 'application/octet-stream' ? mime : mimeFor(unique), status: 'downloading', progress: 0, path, startedAt: Date.now(), error: '', ...(isPrivate ? { private: true } : {}) }
+      entry = { item, parts: new Array(c.total), got: 0, total: c.total }
       incoming.set(c.id, entry)
       items = [item, ...items]
       emit()
     }
   }
-  if (entry.parts[c.index] === undefined) entry.got += 1
+  if (entry.total !== c.total || entry.parts[c.index] !== undefined) return null
+  entry.got += 1
   entry.parts[c.index] = c.chunk
+  clearTimeout(entry.timer)
   if (entry.got < c.total) {
+    entry.timer = setTimeout(() => giveUp(c.id, 'The page stopped sending the file. Tap the download again.'), STALE)
     patch(entry.item.id, { progress: entry.got / c.total })
     return null
   }
   incoming.delete(c.id)
+  dropped.add(c.id)
+  if (!items.some((d) => d.id === entry.item.id)) return null // removed from the list meanwhile
   try {
     await FileSystem.writeAsStringAsync(entry.item.path, entry.parts.join(''), { encoding: FileSystem.EncodingType.Base64 })
     const info = await FileSystem.getInfoAsync(entry.item.path)
-    patch(entry.item.id, { status: 'done', progress: 1, size: info.size || c.size || 0 })
+    patch(entry.item.id, { status: 'done', progress: 1, size: info.size || entry.item.size })
   } catch (e) {
+    FileSystem.deleteAsync(entry.item.path, { idempotent: true }).catch(() => {})
     patch(entry.item.id, { status: 'failed', error: String(e?.message || e) })
   }
   return items.find((d) => d.id === entry.item.id)

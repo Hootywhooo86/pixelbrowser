@@ -2,14 +2,14 @@
   "expo": {
     "name": "Bit Browser",
     "slug": "pixelbrowser",
-    "version": "0.6.5",
+    "version": "0.7.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.pixelbrowser.app",
-      "buildNumber": "605",
+      "buildNumber": "700",
       "requireFullScreen": false,
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Websites you allow can use the microphone.",
@@ -31,7 +31,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "package": "com.pixelbrowser.app",
-      "versionCode": 605,
+      "versionCode": 700,
       "permissions": [
         "android.permission.REQUEST_INSTALL_PACKAGES",
         "android.permission.RECORD_AUDIO",
@@ -83,7 +83,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Bit Browser uses the camera only when you scan a QR code.",
+          "cameraPermission": "Bit Browser uses the camera to scan QR codes, take photos to upload, and for websites you allow.",
           "microphonePermission": "Websites you allow can use the microphone.",
           "recordAudioAndroid": true
         }
@@ -117,6 +117,7 @@
       "expo-asset",
       "./plugins/with-shields",
       "./plugins/with-cleartext",
+      "./plugins/with-storage-size",
       "expo-notifications",
       "expo-background-task",
       "./plugins/with-pip",

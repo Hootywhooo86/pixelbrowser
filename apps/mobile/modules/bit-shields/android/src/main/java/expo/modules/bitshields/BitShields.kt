@@ -1,8 +1,16 @@
 package expo.modules.bitshields
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.util.Log
+import android.webkit.GeolocationPermissions
+import android.webkit.HttpAuthHandler
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -14,7 +22,6 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.Collections
 import java.util.WeakHashMap
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -46,11 +53,18 @@ object BitShields {
   class Rule(val parts: Array<String>, val thirdParty: Boolean, val domains: Array<String>?)
   @Volatile private var docStart: String? = null
 
-  // Current page per WebView (keyed by identity; written on the UI thread,
-  // read on network threads).
-  private val pageOf = ConcurrentHashMap<Int, String>()
-  private val counts = ConcurrentHashMap<String, AtomicInteger>() // page URL -> blocked
-  private val latestForHost = ConcurrentHashMap<String, String>() // host -> latest page URL
+  // Current page per WebView (written on the UI thread, read on network
+  // threads). Weak keys: a closed tab's entry goes away with its WebView.
+  private val pageOf = Collections.synchronizedMap(WeakHashMap<WebView, String>())
+  private val counts = recent<AtomicInteger>(300) // page URL -> blocked
+  private val latestForHost = recent<String>(300) // host -> latest page URL
+
+  /** A map that forgets whatever was used longest ago once it's full. */
+  private fun <V> recent(max: Int): MutableMap<String, V> = Collections.synchronizedMap(
+    object : LinkedHashMap<String, V>(64, 0.75f, true) {
+      override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>?): Boolean = size > max
+    }
+  )
   private val newAds = AtomicLong()
   private val newTrackers = AtomicLong()
 
@@ -61,141 +75,64 @@ object BitShields {
 
   // ---------- called from react-native-webview ----------
 
-  // ---------- pop-up windows (Sign in with Google, Apple, Microsoft…) ----------
-  //
-  // Sign-in buttons open a pop-up that reports back to the page through
-  // window.opener and then closes. react-native-webview can't keep that link,
-  // so sign-in pop-ups open here: a real child WebView in a full-screen dialog,
-  // attached with WebViewTransport so window.opener works. Ordinary new-window
-  // links are handed to the app to open as a normal tab instead.
-  @Volatile var openTabListener: ((String) -> Unit)? = null
+  // These are the only entry points plugins/with-shields.js looks up (by name,
+  // through reflection), so the rest of the module can be renamed by R8.
 
-  private val AUTH_HOSTS = Regex(
-    "(^|\\.)(accounts\\.google\\.com|accounts\\.youtube\\.com|appleid\\.apple\\.com|idmsa\\.apple\\.com|login\\.microsoftonline\\.com|login\\.live\\.com|login\\.microsoft\\.com|github\\.com|facebook\\.com|instagram\\.com|twitter\\.com|x\\.com|discord\\.com|slack\\.com|auth0\\.com|okta\\.com|onelogin\\.com|claude\\.ai|anthropic\\.com|openai\\.com|chatgpt\\.com|paypal\\.com|stripe\\.com|shopify\\.com|amazon\\.[a-z.]+|linkedin\\.com|yahoo\\.com|dropbox\\.com|zoom\\.us|notion\\.so)$",
-    RegexOption.IGNORE_CASE
-  )
+  /** The screen to show dialogs on; set by BitShieldsModule. */
+  @Volatile var currentActivity: (() -> Activity?)? = null
 
-  // Files (labels, invoices, PDFs) opened in a new window are downloads, not sign-ins.
-  private val FILE_URL = Regex("\\.(pdf|zip|csv|xlsx?|docx?|png|jpe?g|gif|apk)([?#]|$)|/download|/label|[?&](download|attachment)=|amazonaws\\.com/", RegexOption.IGNORE_CASE)
-
-  private fun isSignIn(url: String?): Boolean {
-    if (url.isNullOrBlank() || url == "about:blank") return true
-    if (FILE_URL.containsMatchIn(url)) return false
-    val host = try { android.net.Uri.parse(url).host ?: "" } catch (e: Throwable) { "" }
-    return AUTH_HOSTS.containsMatchIn(host) || Regex("oauth|/authorize|/signin|/login|/auth/", RegexOption.IGNORE_CASE).containsMatchIn(url)
+  /** The screen this page is on, or null when there isn't a usable one. */
+  fun activityFor(view: WebView): Activity? {
+    val found = try { currentActivity?.invoke() } catch (e: Throwable) { null } ?: unwrap(view.context)
+    return found?.takeIf { !it.isFinishing && !it.isDestroyed }
   }
 
+  private fun unwrap(context: Context?): Activity? {
+    var c = context
+    while (c is ContextWrapper) {
+      if (c is Activity) return c
+      c = c.baseContext
+    }
+    return null
+  }
+
+  // Pop-ups (see BitPopups): (address, from a private tab?) and the address of a blocked one.
+  @Volatile var openTabListener: ((String, Boolean) -> Unit)? = null
+  @Volatile var popupBlockedListener: ((String) -> Unit)? = null
+
+  /** BitPopups.NOT_HANDLED, OPENED or REFUSED. */
   @JvmStatic
-  fun onCreateWindow(parent: WebView, resultMsg: android.os.Message): Boolean {
-    val ctx = parent.context
-    val child = WebView(ctx)
-    val ps = parent.settings
-    child.settings.apply {
-      javaScriptEnabled = true
-      domStorageEnabled = true
-      userAgentString = ps.userAgentString
-      javaScriptCanOpenWindowsAutomatically = true
-      setSupportMultipleWindows(true)
-      loadWithOverviewMode = true
-      useWideViewPort = true
-    }
-    try { android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(child, true) } catch (e: Throwable) {}
-    BitMedia.enablePasskeys(child) // "Sign in with a passkey" inside sign-in pop-ups
-    // Private tabs keep their own cookie jar; so does their pop-up.
-    try {
-      if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-        val name = WebViewCompat.getProfile(parent).name
-        if (name != "Default") WebViewCompat.setProfile(child, name)
-      }
-    } catch (e: Throwable) {}
+  fun onCreateWindow(parent: WebView, chrome: WebChromeClient, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Int =
+    BitPopups.onCreateWindow(parent, chrome, isDialog, isUserGesture, resultMsg)
 
-    val dialog = android.app.Dialog(ctx, android.R.style.Theme_DeviceDefault_NoActionBar)
-    val dp = ctx.resources.displayMetrics.density
-    val title = android.widget.TextView(ctx).apply {
-      setTextColor(android.graphics.Color.parseColor("#f4f1ff"))
-      textSize = 14f
-      maxLines = 1
-      ellipsize = android.text.TextUtils.TruncateAt.END
-      setPadding((14 * dp).toInt(), 0, (8 * dp).toInt(), 0)
-      text = "Sign in"
-    }
-    val close = android.widget.Button(ctx).apply {
-      text = "CLOSE"
-      setTextColor(android.graphics.Color.parseColor("#0b0b16"))
-      setBackgroundColor(android.graphics.Color.parseColor("#2dd4bf"))
-      setOnClickListener { dialog.dismiss() }
-    }
-    val header = android.widget.LinearLayout(ctx).apply {
-      orientation = android.widget.LinearLayout.HORIZONTAL
-      gravity = android.view.Gravity.CENTER_VERTICAL
-      setBackgroundColor(android.graphics.Color.parseColor("#141428"))
-      setPadding(0, (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
-      addView(title, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-      addView(close)
-    }
-    val root = android.widget.LinearLayout(ctx).apply {
-      orientation = android.widget.LinearLayout.VERTICAL
-      setBackgroundColor(android.graphics.Color.parseColor("#141428"))
-      fitsSystemWindows = true
-      addView(header, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
-      addView(child, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-    }
-    dialog.setContentView(root)
-    dialog.setOnDismissListener {
-      try { android.webkit.CookieManager.getInstance().flush() } catch (e: Throwable) {}
-      try { child.stopLoading(); child.destroy() } catch (e: Throwable) {}
-    }
+  /** Private tab: false when it must not load anything (see BitProfiles). */
+  @JvmStatic
+  fun makePrivate(view: WebView): Boolean = BitProfiles.makePrivate(view)
 
-    var first = true
-    var shown = false
-    val showIt = { if (!shown) { shown = true; try { dialog.show() } catch (e: Throwable) {} } }
-    child.webViewClient = object : android.webkit.WebViewClient() {
-      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = decide(request.url.toString())
+  /** The Cookie header for this address from this tab's own cookie jar. */
+  @JvmStatic
+  fun cookieFor(view: WebView, url: String): String = BitProfiles.cookieFor(url, BitProfiles.isPrivate(view))
 
-      @Deprecated("old API") override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = decide(url)
+  @JvmStatic
+  fun onHttpAuth(view: WebView, handler: HttpAuthHandler, host: String) = BitAuth.ask(view, handler, host)
 
-      fun decide(url: String): Boolean {
-        if (first) {
-          first = false
-          if (!isSignIn(url) && openTabListener != null) {
-            // An ordinary "open in new window" link: make it a normal tab.
-            openTabListener?.invoke(url)
-            dialog.dismiss()
-            return true
-          }
-          showIt()
-        }
-        if (!url.startsWith("http") && !url.startsWith("about:") && !url.startsWith("data:") && !url.startsWith("blob:")) return true
-        return false
-      }
+  /** False: not for the camera or microphone, react-native-webview answers it. */
+  @JvmStatic
+  fun onPermissionRequest(view: WebView, request: PermissionRequest): Boolean = BitPermissions.onRequest(view, request)
 
-      override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-        if (first) { first = false; if (!isSignIn(url) && openTabListener != null && url != null) { openTabListener?.invoke(url); dialog.dismiss(); return } }
-        showIt()
-        title.text = try { android.net.Uri.parse(url).host ?: "Sign in" } catch (e: Throwable) { "Sign in" }
-      }
-    }
-    // A pop-up that turns out to be a file (a label PDF, an invoice): hand it to
-    // the app like any other download, which opens PDFs in the viewer.
-    child.setDownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
-      val taken = try { onDownload(parent, url, userAgent, contentDisposition, mimetype, contentLength) } catch (e: Throwable) { false }
-      if (!taken) openTabListener?.invoke(url)
-      dialog.dismiss()
-    }
-    child.webChromeClient = object : android.webkit.WebChromeClient() {
-      override fun onCloseWindow(window: WebView) { dialog.dismiss() }
-    }
-    dialog.setOnKeyListener { _, keyCode, event ->
-      if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) {
-        if (child.canGoBack()) child.goBack() else dialog.dismiss()
-        true
-      } else false
-    }
+  @JvmStatic
+  fun onPermissionCanceled(request: PermissionRequest) = BitPermissions.onCanceled(request)
 
-    val transport = resultMsg.obj as WebView.WebViewTransport
-    transport.webView = child
-    resultMsg.sendToTarget()
-    return true
+  @JvmStatic
+  fun onLocationRequest(view: WebView, origin: String?, callback: GeolocationPermissions.Callback) = BitPermissions.onLocation(view, origin, callback)
+
+  @JvmStatic
+  fun onLocationCanceled(view: WebView) = BitPermissions.onLocationCanceled(view)
+
+  /** The screen is closing: put away every dialog and answer what was still being asked. */
+  fun closeDialogs() {
+    BitPermissions.reset()
+    main.post { BitPopups.closeAll(); BitAuth.reset() }
   }
 
   // Files the web view can't show itself (PDFs, attachments). When the app
@@ -204,10 +141,13 @@ object BitShields {
   @Volatile var downloadListener: ((Map<String, Any?>) -> Unit)? = null
 
   @JvmStatic
-  fun onDownload(view: WebView, url: String, userAgent: String?, contentDisposition: String?, mimetype: String?, contentLength: Long): Boolean {
+  fun onDownload(view: WebView, url: String, userAgent: String?, contentDisposition: String?, mimetype: String?, contentLength: Long): Boolean =
+    offerDownload(view, view.url, url, userAgent, contentDisposition, mimetype, contentLength)
+
+  fun offerDownload(view: WebView, pageUrl: String?, url: String, userAgent: String?, contentDisposition: String?, mimetype: String?, contentLength: Long): Boolean {
     val listener = downloadListener ?: return false
     if (!url.startsWith("http://") && !url.startsWith("https://")) return false
-    val cookie = try { android.webkit.CookieManager.getInstance().getCookie(url) } catch (e: Throwable) { null }
+    val private = BitProfiles.isPrivate(view)
     listener(
       mapOf(
         "url" to url,
@@ -215,8 +155,9 @@ object BitShields {
         "contentDisposition" to (contentDisposition ?: ""),
         "mimetype" to (mimetype ?: ""),
         "contentLength" to contentLength.toDouble(),
-        "cookie" to (cookie ?: ""),
-        "pageUrl" to (view.url ?: "")
+        "cookie" to BitProfiles.cookieFor(url, private),
+        "private" to private,
+        "pageUrl" to (pageUrl ?: "")
       )
     )
     return true
@@ -246,10 +187,11 @@ object BitShields {
   @JvmStatic
   fun onPageStarted(view: WebView, url: String?) {
     val page = strip(url ?: return)
-    pageOf[System.identityHashCode(view)] = page
+    pageOf[view] = page
+    BitPermissions.onPageStarted(view)
+    if (!BitProfiles.isPrivate(view)) BitSites.visited(page)
     counts[page] = AtomicInteger(0)
     hostOf(page)?.let { latestForHost[it] = page }
-    if (counts.size > 300) counts.keys.take(100).forEach { counts.remove(it) }
   }
 
   @JvmStatic
@@ -257,9 +199,9 @@ object BitShields {
     if (!enabled || request.isForMainFrame) return null
     val url = request.url?.toString() ?: return null
     if (!url.startsWith("http")) return null
-    val page = pageOf[System.identityHashCode(view)]
+    val page = pageOf[view]
     val hit = match(url, page) ?: return null
-    if (page != null) counts.getOrPut(page) { AtomicInteger(0) }.incrementAndGet()
+    if (page != null) synchronized(counts) { counts.getOrPut(page) { AtomicInteger(0) } }.incrementAndGet()
     if (trackers.contains(hit)) newTrackers.incrementAndGet() else newAds.incrementAndGet()
     return WebResourceResponse("text/plain", "utf-8", 200, "OK", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(empty))
   }

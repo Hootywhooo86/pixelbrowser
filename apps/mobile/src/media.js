@@ -20,17 +20,36 @@ export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
 export const backgroundPlayOn = () => getState()?.backgroundPlay !== false
 
 // Pages pause their media when they think they're hidden (YouTube does). While
-// background play is on, the page always sees itself as visible.
+// background play is on, a page that has played something with sound always
+// sees itself as visible. Other pages see the truth: they may rely on it to
+// save a draft or to stop working when you're away.
 export const BACKGROUND_PLAY_JS = `(function(){
   if (window.__bitBgPlay) return; window.__bitBgPlay = true;
+  var on = false;
+  function played(e){
+    var m = e && e.target;
+    if (!on && m && /^(VIDEO|AUDIO)$/.test(m.tagName || '') && !m.paused && !m.muted && m.volume > 0) on = true;
+  }
   try {
-    Object.defineProperty(document, 'hidden', { configurable: true, get: function(){ return false } });
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: function(){ return 'visible' } });
-    Object.defineProperty(document, 'webkitHidden', { configurable: true, get: function(){ return false } });
+    [['hidden', false], ['webkitHidden', false], ['visibilityState', 'visible'], ['webkitVisibilityState', 'visible']].forEach(function(p){
+      var d = Object.getOwnPropertyDescriptor(Document.prototype, p[0]);
+      if (d && d.get) Object.defineProperty(document, p[0], { configurable: true, get: function(){ return on ? p[1] : d.get.call(document) } });
+    });
   } catch (e) {}
+  ['playing', 'volumechange'].forEach(function(t){ document.addEventListener(t, played, true) });
+  // Music sites often play a sound that isn't in the page, whose events never reach the document.
+  try {
+    var play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function(){
+      if (!this.__bitHeard) { this.__bitHeard = true; this.addEventListener('playing', played); this.addEventListener('volumechange', played) }
+      return play.apply(this, arguments);
+    };
+  } catch (e) {}
+  // Only events about the page itself; a form field losing focus is the page's business.
+  function quiet(e){ if (on && (e.target === window || e.target === document)) e.stopImmediatePropagation() }
   ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'blur'].forEach(function(t){
-    window.addEventListener(t, function(e){ if (t !== 'blur' || e.target === window) e.stopImmediatePropagation() }, true);
-    document.addEventListener(t, function(e){ e.stopImmediatePropagation() }, true);
+    window.addEventListener(t, quiet, true);
+    document.addEventListener(t, quiet, true);
   });
 })();`
 

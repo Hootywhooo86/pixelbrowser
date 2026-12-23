@@ -2,11 +2,11 @@
 // text size and always-translate for the page you're on.
 
 import { useEffect, useState } from 'react'
-import { View, Text, StyleSheet } from 'react-native'
+import { View, Text, StyleSheet, Alert } from 'react-native'
 import { siteShieldsOn, setSiteShields } from './shields'
 import { useSite, setSite, resetSite, hostKey } from './site-settings'
 import { useStore } from './store'
-import { useHidden, removeHidden, forgetSupported, forgetSiteNow } from './site-tools'
+import { useHidden, removeHidden, forgetSupported, forgetScope, forgetSiteNow } from './site-tools'
 import { useSlice } from './select'
 import { PButton, PSwitch, PText } from './ui'
 import { BottomSheet, Chip, Label, Note, f } from './ScreenFrame'
@@ -90,9 +90,19 @@ export default function SiteSettingsSheet({ visible, url, onClose, onChanged }) 
                 label="Clear its cookies now"
                 style={{ alignSelf: 'flex-start' }}
                 onPress={() => {
-                  const n = forgetSiteNow(url)
-                  onChanged?.('forgotten')
-                  setCleared(n < 0 ? "Couldn't clear this site" : 'Cleared. Other sites stay signed in.')
+                  const host = forgetScope(url)[0] || hostKey(url)
+                  Alert.alert(`Sign out of ${host}?`, `This clears cookies for everything on ${host}, so its other pages and apps are signed out too.`, [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Clear',
+                      style: 'destructive',
+                      onPress: () => {
+                        const n = forgetSiteNow(url)
+                        onChanged?.('forgotten')
+                        setCleared(n < 0 ? "Couldn't clear this site" : `Cleared ${host}. Other sites stay signed in.`)
+                      },
+                    },
+                  ])
                 }}
               />
               {!!cleared && <Note>{cleared}</Note>}

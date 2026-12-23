@@ -3,7 +3,7 @@
 
 import { useMemo, useState } from 'react'
 import { View, Text, Pressable, FlatList, StyleSheet, Alert } from 'react-native'
-import { liveRecords, putRecord } from './store'
+import { liveRecords, putRecord, putRecords } from './store'
 import { useRecords } from './select'
 import { PButton, PHeader, IconButton } from './ui'
 import { FullPage, SearchField, Empty, f } from './ScreenFrame'
@@ -24,7 +24,8 @@ const timeOf = (t) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric
 
 /** Delete history visited at or after `since` (ms). */
 export function clearHistorySince(since) {
-  for (const r of liveRecords('history')) if ((r.data?.visitedAt || r.updatedAt) >= since) putRecord('history', r.id, null, { deleted: true })
+  const gone = liveRecords('history').filter((r) => (r.data?.visitedAt || r.updatedAt) >= since)
+  if (gone.length) putRecords('history', gone.map((r) => ({ id: r.id, data: null, deleted: true })))
 }
 
 export default function HistoryScreen({ visible, onClose, onOpen }) {
