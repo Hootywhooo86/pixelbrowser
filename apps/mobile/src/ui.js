@@ -39,7 +39,7 @@ export function PButton({ label, icon, onPress, onLongPress, hot, color, disable
       style={[s.btnWrap, disabled && { opacity: 0.4 }, style]}
     >
       {({ pressed }) => (
-        <>
+        <View style={s.btnFace}>
           <View style={[s.btnShadow, small && s.btnShadowSmall]} />
           <View
             style={[
@@ -58,7 +58,7 @@ export function PButton({ label, icon, onPress, onLongPress, hot, color, disable
               </Text>
             ) : null}
           </View>
-        </>
+        </View>
       )}
     </Pressable>
   )
@@ -160,11 +160,13 @@ export function PHeader({ children, color = C.teal, style }) {
 export const s = StyleSheet.create({
   ptext: { ...px(9, 1.6), color: C.ink },
 
-  btnWrap: { paddingRight: SHADOW, paddingBottom: SHADOW },
+  // The button keeps its own height and sits in the middle of whatever room it's
+  // given. (flexGrow here made it fill the whole screen on Android.)
+  btnWrap: { justifyContent: 'center' },
+  btnFace: { paddingRight: SHADOW, paddingBottom: SHADOW },
   btnShadow: { position: 'absolute', left: SHADOW, top: SHADOW, right: 0, bottom: 0, backgroundColor: '#05050f' },
   btnShadowSmall: { left: 2, top: 2 },
   btn: {
-    flexGrow: 1,
     flexDirection: 'row',
     gap: 8,
     borderWidth: 3,
