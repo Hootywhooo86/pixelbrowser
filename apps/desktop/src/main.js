@@ -1399,6 +1399,10 @@ async function openWindow({ isPrivate = false, url, restore = null, tor = 0 } = 
   pw.tor = !!tor
   if (tor) pw.win.setTitle('Bit Browser — Private (Tor)')
   pw.win.webContents.once('did-finish-load', () => {
+    if (store.problems.length) {
+      const kept = store.problems.splice(0).map((p) => p.backup || p.file).join('\n')
+      dialog.showMessageBox(pw.win, { type: 'warning', title: 'Bit Browser', message: "Some saved info couldn't be read.", detail: `Nothing was deleted. The original is kept here:\n${kept}` }).catch(() => {})
+    }
     const restored = restore ? restoreInto(pw, restore, { all: store.settings.data.startup !== 'new' }) : false
     // A link opened from another app still gets its own new tab on top.
     if (url || !restored) pw.createTab(url)

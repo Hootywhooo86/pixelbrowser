@@ -1,6 +1,6 @@
 {
   "name": "@pixelbrowser/mobile",
-  "version": "0.6.5",
+  "version": "0.7.0",
   "main": "index.js",
   "dependencies": {
     "@expo/metro-runtime": "~57.0.17",
@@ -50,5 +50,8 @@
     "web": "expo start --web",
     "bundle": "expo export --platform android --platform ios --output-dir dist"
   },
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "react-test-renderer": "19.2.3"
+  }
 }

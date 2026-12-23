@@ -107,7 +107,7 @@ async function applyIncoming(share, records) {
     if (share.kind === 'bookmarks') {
       const id = `share-${share.id.slice(0, 8)}-${(await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, r.id)).slice(0, 16)}`
       if (r.deleted || !d) putRecord('bookmarks', id, null, { deleted: true })
-      else putRecord('bookmarks', id, { url: d.url, title: d.title, folder: share.folder, createdAt: r.updatedAt })
+      else if (!liveRecords('bookmarks').some((b) => b.id !== id && b.data?.url === d.url && b.data.folder === share.folder)) putRecord('bookmarks', id, { url: d.url, title: d.title, folder: share.folder, createdAt: r.updatedAt })
     } else if (share.kind === 'passwords' && !r.deleted && d?.password) {
       await saveLogin({ origin: d.origin, username: d.username, password: d.password })
     }
@@ -120,8 +120,15 @@ export function sharedTabs(id) {
   return Object.values(getState()?.shareRecords?.[id] || {}).filter((r) => !r.deleted && r.data?.url).map((r) => r.data)
 }
 
+const running = new Map()
+
 /** Sync one share now. */
-export async function syncOneShare(id) {
+export function syncOneShare(id) {
+  if (!running.has(id)) running.set(id, syncShareNow(id).finally(() => running.delete(id)))
+  return running.get(id)
+}
+
+async function syncShareNow(id) {
   const share = listShares().find((x) => x.id === id)
   const code = await getSecret(codeKey(id))
   if (!share || !code) return
@@ -140,9 +147,11 @@ export async function syncOneShare(id) {
   try {
     const client = new ShareClient({ server: share.server, code, kind: share.kind, deviceId })
     const res = await syncShare({ client, records, deviceId, cursor: share.cursor, lastPushedAt: share.lastPushedAt })
+    if (!listShares().some((x) => x.id === id)) return // left while syncing
+    // Before moving the cursor: if this fails, the same items come again next time.
+    if (res.changed.length) await applyIncoming(share, res.changed.map((rid) => res.records[rid]))
     update((s) => (s.shareRecords = { ...(s.shareRecords || {}), [id]: res.records }))
     patchShare(id, { cursor: res.cursor, lastPushedAt: res.lastPushedAt, lastSync: Date.now(), error: '' })
-    if (res.changed.length) await applyIncoming(share, res.changed.map((rid) => res.records[rid]))
     return res.changed.length
   } catch (e) {
     patchShare(id, { error: e.message })
@@ -150,7 +159,7 @@ export async function syncOneShare(id) {
   }
 }
 
-/** Sync every share (call after personal sync, e.g. from startSync's timer). */
+/** Sync every share (syncNow in sync.js does this after your own devices). */
 export async function syncShares() {
   for (const s of listShares()) await syncOneShare(s.id).catch(() => {})
 }

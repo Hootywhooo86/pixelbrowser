@@ -69,12 +69,13 @@ export const shareCollection = (kind) => `share.${checkKind(kind)}`
 export async function syncShare({ client, records = {}, deviceId, cursor = 0, lastPushedAt = 0 }) {
   const collection = shareCollection(client.kind)
   const startedAt = Date.now()
-  const outgoing = Object.values(records)
-    .filter((r) => r.deviceId === deviceId && r.updatedAt > lastPushedAt)
-    .map((r) => ({ collection, ...r }))
-  for (let i = 0; i < outgoing.length; i += 500) await client.push(outgoing.slice(i, i + 500))
+  // Download first, so an old copy here never replaces a newer one on the server.
   const { seq, records: pulled } = await client.pull(cursor)
   const incoming = pulled.filter((r) => r.collection === collection && r.deviceId !== deviceId).map(({ collection: _c, ...r }) => r)
   const { merged, changed } = mergeRecords(records, incoming)
+  const outgoing = Object.values(merged)
+    .filter((r) => r.deviceId === deviceId && r.updatedAt > lastPushedAt)
+    .map((r) => ({ collection, ...r }))
+  for (let i = 0; i < outgoing.length; i += 500) await client.push(outgoing.slice(i, i + 500))
   return { records: merged, cursor: seq, lastPushedAt: startedAt, changed }
 }

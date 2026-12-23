@@ -9,7 +9,7 @@ import * as Crypto from 'expo-crypto'
 import { Platform } from 'react-native'
 import Constants from 'expo-constants'
 import { encryptBackup, decryptBackup, isBackup } from '@pixelbrowser/sync-core/backup'
-import { getState, update, putRecord, liveRecords } from './store'
+import { getState, update, putRecords, liveRecords } from './store'
 import { listLogins, saveLogin, listAddresses, saveAddress, listCards, saveCard } from './passwords'
 import { listTotp, addTotp } from './totp'
 
@@ -108,15 +108,14 @@ export async function restoreBackup(b) {
 
   // Synced records: add the ones this phone doesn't have (bookmarks matched by address).
   const haveUrls = new Set(liveRecords('bookmarks').map((x) => x.data?.url))
-  for (const x of r.bookmarks || []) if (x.data?.url && !haveUrls.has(x.data.url)) putRecord('bookmarks', Crypto.randomUUID(), x.data), got.bookmarks++
+  const bookmarks = (r.bookmarks || []).filter((x) => x?.data?.url && !haveUrls.has(x.data.url))
+  putRecords('bookmarks', bookmarks.map((x) => ({ id: Crypto.randomUUID(), data: x.data })))
+  got.bookmarks = bookmarks.length
   for (const kind of ['notes', 'readlater', 'packages', 'memory', 'history', 'watchers']) {
     const have = getState().records[kind] || {}
-    for (const x of r[kind] || []) {
-      if (!x?.id || !x.data || have[x.id]) continue
-      putRecord(kind, x.id, x.data)
-      if (got[kind] !== undefined) got[kind]++
-      else got.other++
-    }
+    const missing = (r[kind] || []).filter((x) => x?.id && x.data && !have[x.id])
+    putRecords(kind, missing.map((x) => ({ id: x.id, data: x.data })))
+    got[got[kind] === undefined ? 'other' : kind] += missing.length
   }
 
   // Tabs: add saved tabs whose address isn't already saved.

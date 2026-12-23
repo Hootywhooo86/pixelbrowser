@@ -4,28 +4,28 @@
 // one item per entry. The app state only keeps an index (site + username, card
 // last 4 digits) so lists render without unlocking anything.
 //
-// Sync is opt-in. With "Sync passwords" on, logins and addresses are written as
-// 'passwords' / 'addresses' records, which sync-core encrypts end to end before
-// upload. Once a record has been pushed (or arrived from another device) its
-// secret is moved into SecureStore and stripped from the local record, so it
-// doesn't sit in AsyncStorage. Card numbers are only synced with "Sync cards".
+// Sync is opt-in. With "Sync passwords" on, each login and address also has a
+// 'passwords' / 'addresses' record, but that record only says { stripped: true }:
+// the secret is read from SecureStore at the moment it's uploaded (see
+// secretForSync, used by sync.js) and sync-core encrypts it end to end. What
+// arrives from other devices is moved into SecureStore and stripped the same
+// way. Card numbers are only synced with "Sync cards".
 // Call startPasswordSync() once at app start.
 
 import * as SecureStore from 'expo-secure-store'
 import * as Crypto from 'expo-crypto'
-import { getState, update, putRecord, onStoreChange } from './store'
+import { getState, update, putRecord, putRecords, onStoreChange } from './store'
+import { originOf as addressOrigin } from './browser/address'
 
 const LOGIN = (id) => `pw_${id}`
 const ADDR = (id) => `addr_${id}`
 const CARD = (id) => `card_${id}`
 
+/** 'https://example.com' for a web address, else ''. Logins match on exactly this. */
 export function originOf(url) {
-  try {
-    const m = String(url).match(/^(https?:\/\/[^/?#]+)/i)
-    return m ? m[1].toLowerCase() : ''
-  } catch {
-    return ''
-  }
+  const text = String(url || '')
+  // Browsers read "\\" as "/" and skip line breaks, so what looks like the site may not be it.
+  return /[\\\s\x00-\x1f]/.test(text.split(/[?#]/)[0]) ? '' : addressOrigin(text)
 }
 
 async function readJson(key) {
@@ -56,14 +56,14 @@ export async function listLogins() {
   return out
 }
 
-/** Saved logins for the site of this URL. */
+/** Saved logins for exactly the site of this URL: [{ id, origin, username, password }]. Pass `origin` on to autofillJS. */
 export async function findLogins(url) {
   const origin = originOf(url)
   if (!origin) return []
   const out = []
-  for (const i of loginIndex().filter((x) => x.origin === origin)) {
+  for (const i of loginIndex().filter((x) => originOf(x.origin) === origin)) {
     const v = await readJson(LOGIN(i.id))
-    if (v) out.push({ id: i.id, origin: v.origin, username: v.username, password: v.password })
+    if (v) out.push({ id: i.id, origin, username: v.username, password: v.password })
   }
   return out
 }
@@ -81,14 +81,14 @@ async function storeLogin(id, data, { sync = true } = {}) {
   update((s) => {
     s.passwordIndex = [...(s.passwordIndex || []).filter((x) => x.id !== id), { id, origin: entry.origin, username: entry.username, updatedAt }]
   })
-  if (sync && getState().syncPasswords) putRecord('passwords', id, entry)
+  if (sync && getState().syncPasswords) noteForSync('passwords', id, updatedAt)
 }
 
 /** Save a login; updates the existing one for the same site + username. */
 export async function saveLogin({ url, origin, username = '', password }) {
-  const o = origin || originOf(url)
+  const o = originOf(origin || url)
   if (!o || !password) return null
-  const existing = loginIndex().find((x) => x.origin === o && x.username === username)
+  const existing = loginIndex().find((x) => originOf(x.origin) === o && x.username === username)
   const id = existing?.id || Crypto.randomUUID()
   await storeLogin(id, { origin: o, username, password })
   return id
@@ -131,13 +131,13 @@ async function storeAddress(id, data, { sync = true } = {}) {
   await writeJson(ADDR(id), entry)
   const label = [entry.name, entry.street, entry.city].filter(Boolean).join(', ') || 'Address'
   update((s) => (s.addressIndex = [...(s.addressIndex || []).filter((x) => x.id !== id), { id, label, updatedAt }]))
-  if (sync && getState().syncPasswords) putRecord('addresses', id, entry)
+  if (sync && getState().syncPasswords) noteForSync('addresses', id, updatedAt)
 }
 
 /** Fields: name, street, city, region, postal, country, phone, email. Pass id to edit. */
 export async function saveAddress(address) {
   const id = address.id || Crypto.randomUUID()
-  await storeAddress(id, address)
+  await storeAddress(id, { ...address, updatedAt: Date.now() })
   return id
 }
 
@@ -170,13 +170,13 @@ async function storeCard(id, data, { sync = true } = {}) {
   const meta = { id, holder: entry.holder, last4: number.slice(-4), exp: entry.exp, updatedAt }
   update((s) => (s.cardIndex = [...(s.cardIndex || []).filter((x) => x.id !== id), meta]))
   // The full card number only leaves this phone if the user opted in.
-  if (sync && getState().syncCards) putRecord('cards', id, entry)
+  if (sync && getState().syncCards) noteForSync('cards', id, updatedAt)
 }
 
 /** Fields: holder, number, exp (MM/YY), nickname. Pass id to edit. */
 export async function saveCard(card) {
   const id = card.id || Crypto.randomUUID()
-  await storeCard(id, card)
+  await storeCard(id, { ...card, updatedAt: Date.now() })
   return id
 }
 
@@ -188,73 +188,106 @@ export async function deleteCard(id) {
 
 // ---------- sync ----------
 
-/** Push everything saved so far (used when the user turns sync on). */
-export async function pushAllForSync() {
-  const s = getState()
-  if (s.syncPasswords) {
-    for (const l of await listLogins()) putRecord('passwords', l.id, { origin: l.origin, username: l.username, password: l.password, updatedAt: l.updatedAt })
-    for (const a of await listAddresses()) {
-      const { id, ...rest } = a
-      putRecord('addresses', id, rest)
-    }
-  }
-  if (s.syncCards) for (const c of await listCards()) {
-    const { id, ...rest } = c
-    putRecord('cards', id, rest)
-  }
-}
+/** Tell sync that a secret changed. The record never holds the secret itself. */
+export const noteForSync = (collection, id, updatedAt) => putRecords(collection, [{ id, data: { stripped: true }, updatedAt }])
 
 const COLLECTIONS = {
-  passwords: { secret: 'password', index: () => loginIndex(), key: LOGIN, store: storeLogin, remove: (id) => SecureStore.deleteItemAsync(LOGIN(id)), field: 'passwordIndex' },
-  addresses: { secret: 'street', index: () => addressIndex(), key: ADDR, store: storeAddress, remove: (id) => SecureStore.deleteItemAsync(ADDR(id)), field: 'addressIndex' },
-  cards: { secret: 'number', index: () => cardIndex(), key: CARD, store: storeCard, remove: (id) => SecureStore.deleteItemAsync(CARD(id)), field: 'cardIndex' },
+  passwords: { on: 'syncPasswords', index: () => loginIndex(), key: LOGIN, store: storeLogin, remove: (id) => SecureStore.deleteItemAsync(LOGIN(id)), field: 'passwordIndex' },
+  addresses: { on: 'syncPasswords', index: () => addressIndex(), key: ADDR, store: storeAddress, remove: (id) => SecureStore.deleteItemAsync(ADDR(id)), field: 'addressIndex' },
+  cards: { on: 'syncCards', index: () => cardIndex(), key: CARD, store: storeCard, remove: (id) => SecureStore.deleteItemAsync(CARD(id)), field: 'cardIndex' },
 }
 
 /**
- * Other secret stores (2FA codes in totp.js) join the same sync rules: synced
- * only when "Sync passwords" is on, moved into SecureStore and stripped from
- * local records once pushed. spec: { secret, index, key, store, remove, field }.
+ * Other secret stores (2FA codes in totp.js) join the same sync rules.
+ * spec: { on, index, key, store, remove, field }; `on` is the setting that turns their sync on.
  */
 export function registerSecretCollection(name, spec) {
-  COLLECTIONS[name] = spec
+  COLLECTIONS[name] = { on: 'syncPasswords', ...spec }
 }
 
-let applying = false
+/** True for a secret record the user hasn't chosen to sync. Deletions always go through. */
+export const staysHome = (collection, r) => !!COLLECTIONS[collection] && !r.deleted && !getState()[COLLECTIONS[collection].on]
+
+/** The real data behind a stripped record, for uploading it. null if this phone doesn't have it. */
+export async function secretForSync(collection, r) {
+  const c = COLLECTIONS[collection]
+  const v = c && (await readJson(c.key(r.id)))
+  // A newer version exists on another device but never got here: ours would undo it.
+  if (!v || (r.deviceId !== getState().deviceId && (v.updatedAt || 0) < r.updatedAt)) return null
+  return v
+}
 
 /**
- * Move synced secrets into SecureStore and strip them from the local records.
- * Safe to call any time; startPasswordSync() calls it after every store change.
+ * Make sure everything saved has a record, and have the next sync upload all of
+ * it, even what was sent before. Used when the user turns sync on, starts or
+ * joins a chain, and once after the update that fixed empty uploads.
  */
-export async function applyRemotePasswords() {
-  if (applying) return
-  applying = true
-  try {
-    const s = getState()
-    for (const [collection, c] of Object.entries(COLLECTIONS)) {
-      const recs = s.records[collection] || {}
-      for (const r of Object.values(recs)) {
-        const known = c.index().find((x) => x.id === r.id)
-        if (r.deleted) {
-          if (known && r.deviceId !== s.deviceId && r.updatedAt >= (known.updatedAt || 0)) {
-            await c.remove(r.id).catch(() => {})
-            update((st) => (st[c.field] = (st[c.field] || []).filter((x) => x.id !== r.id)))
-          }
-          continue
-        }
-        if (!r.data || r.data.stripped) continue
-        const fromElsewhere = r.deviceId !== s.deviceId
-        if (fromElsewhere && (!known || r.updatedAt > (known.updatedAt || 0))) await c.store(r.id, { ...r.data, updatedAt: r.updatedAt }, { sync: false })
-        // Strip once the server has it (pushed by us, or pulled from it).
-        if (fromElsewhere || r.updatedAt <= (s.sync.lastPushedAt || 0)) {
-          update((st) => {
-            const cur = st.records[collection][r.id]
-            if (cur && cur.updatedAt === r.updatedAt && cur.data) cur.data = { stripped: true }
-          })
-        }
-      }
+export function prepareSecretsForSync(names = Object.keys(COLLECTIONS)) {
+  const on = names.filter((n) => COLLECTIONS[n] && getState()[COLLECTIONS[n].on])
+  if (!on.length) return
+  update((s) => (s.sync.resend = [...new Set([...(s.sync.resend || []), ...on])]))
+  for (const name of on) {
+    const recs = getState().records[name] || {}
+    // Keep the time it was really saved, so a newer edit from another device still wins.
+    const missing = COLLECTIONS[name].index().filter((x) => !recs[x.id] || (x.updatedAt || 0) > recs[x.id].updatedAt)
+    putRecords(name, missing.map((x) => ({ id: x.id, data: { stripped: true }, updatedAt: x.updatedAt || 1 })))
+  }
+}
+
+/** Push everything saved so far, 2FA codes included (used when the user turns sync on). */
+export async function pushAllForSync() {
+  prepareSecretsForSync()
+}
+
+let applying = null
+let again = false
+
+/**
+ * Move secrets that arrived by sync into SecureStore and strip them from the
+ * local records. Safe to call any time; startPasswordSync() calls it after
+ * every store change.
+ */
+export function applyRemotePasswords() {
+  if (applying) again = true
+  applying = applying || (async () => {
+    try {
+      do {
+        again = false
+        await applyOnce()
+      } while (again)
+    } finally {
+      applying = null
     }
-  } finally {
-    applying = false
+  })()
+  return applying
+}
+
+async function applyOnce() {
+  const s = getState()
+  for (const [collection, c] of Object.entries(COLLECTIONS)) {
+    const strip = new Map()
+    for (const r of Object.values(s.records[collection] || {})) {
+      if (!r.deleted && (!r.data || r.data.stripped)) continue
+      const known = c.index().find((x) => x.id === r.id)
+      if (r.deleted) {
+        if (known && r.deviceId !== s.deviceId && r.updatedAt >= (known.updatedAt || 0)) {
+          await c.remove(r.id).catch(() => {})
+          update((st) => (st[c.field] = (st[c.field] || []).filter((x) => x.id !== r.id)))
+        }
+        continue
+      }
+      try {
+        if (!known || r.updatedAt > (known.updatedAt || 0)) await c.store(r.id, { ...r.data, updatedAt: r.updatedAt }, { sync: false })
+        // Only drop it here once it's certain that SecureStore has it.
+        if (await readJson(c.key(r.id))) strip.set(r.id, r.updatedAt)
+      } catch {} // tried again after the next change
+    }
+    if (strip.size) update((st) => {
+      for (const [id, at] of strip) {
+        const cur = st.records[collection][id]
+        if (cur?.data && cur.updatedAt === at) cur.data = { stripped: true }
+      }
+    })
   }
 }
 
@@ -337,7 +370,7 @@ export const CAPTURE_LOGIN_JS = `(function(){
   }, true);
   // A password box that appears without a page load (Google's second step):
   // ask the app to offer the saved login again.
-  var asked = typeof WeakSet === 'function' ? new WeakSet() : null;
+  var asked = typeof WeakSet === 'function' ? new WeakSet() : null, wait;
   function check(){
     try {
       var pw = Array.prototype.filter.call(document.querySelectorAll('input[type=password]'), function(e){ return !e.value && visible(e); })[0];
@@ -345,13 +378,46 @@ export const CAPTURE_LOGIN_JS = `(function(){
       window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ __bitNeedFill: { url: location.href } }));
     } catch (e) {}
   }
-  try { new MutationObserver(function(){ clearTimeout(window.__bitFillT); window.__bitFillT = setTimeout(check, 400) }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'style', 'class', 'hidden'] }) } catch (e) {}
+  function soon(ms){ clearTimeout(wait); wait = setTimeout(check, ms) }
+  // It may also have been there all along, hidden until "Next" is pressed.
+  document.addEventListener('click', function(e){ if (e.target && e.target.closest && e.target.closest('button,input[type=submit],[role=button]') && document.querySelector('input[type=password]')) soon(700) }, true);
+  document.addEventListener('keydown', function(e){ if (e.key === 'Enter' && document.querySelector('input[type=password]')) soon(700) }, true);
+  try {
+    new MutationObserver(function(list){
+      for (var i = 0; i < list.length; i++) for (var j = 0; j < list[i].addedNodes.length; j++) {
+        var n = list[i].addedNodes[j];
+        if (n.nodeType === 1 && ((n.tagName === 'INPUT' && n.type === 'password') || (n.firstElementChild && n.querySelector('input[type=password]')))) return soon(400);
+      }
+    }).observe(document, { childList: true, subtree: true });
+  } catch (e) {}
 })(); true;`
 
-/** JS that fills a saved login into the page's login form. */
-export function autofillJS(username, password) {
+/** A yes/no expression: is there a login field on screen in the top page right now? */
+export const HAS_LOGIN_FIELD_JS = `(function(){
+  try {
+    if (window.top !== window.self) return false;
+    var fields = Array.prototype.filter.call(document.querySelectorAll('input'), function(el){
+      return !el.disabled && !el.readOnly && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) && getComputedStyle(el).visibility !== 'hidden';
+    });
+    return fields.some(function(el){
+      var type = (el.type || 'text').toLowerCase(), ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+      if (type === 'password') return ac.indexOf('new-password') < 0;
+      if (type !== 'text' && type !== 'email' && type !== 'tel') return false;
+      if (/(^|\\s)username(\\s|$)/.test(ac)) return true;
+      var f = el.form;
+      return !!f && /log.?in|sign.?in|identifier/i.test([f.id, f.name, f.className, f.getAttribute('action'), el.name, el.id].join(' '));
+    });
+  } catch (e) { return false }
+})()`
+
+/** The start of a script that only does something in the top page of exactly this site. */
+export const onlyOn = (origin) => `if (window.top !== window.self || !${JSON.stringify(String(origin || ''))} || location.origin !== ${JSON.stringify(String(origin || ''))}) return;`
+
+/** JS that fills a saved login into the page's login form, if the page is still on `origin` (from findLogins). */
+export function autofillJS(username, password, origin) {
   return `(function(){
   try {
+    ${onlyOn(origin)}
     var U = ${JSON.stringify(String(username || ''))}, P = ${JSON.stringify(String(password || ''))};
     function visible(el){ return !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length)); }
     function set(el, v){

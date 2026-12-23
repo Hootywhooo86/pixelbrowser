@@ -3,14 +3,14 @@
 // Each secret key lives in SecureStore (one item per entry); the app state only
 // keeps an index (issuer, account) so the list renders without unlocking.
 // With "Sync passwords" on, entries sync end-to-end encrypted as 'totp'
-// records and follow the same strip-after-push rules as passwords.
+// records, which follow the same rules as passwords: no secret in the record.
 
 import * as SecureStore from 'expo-secure-store'
 import * as Crypto from 'expo-crypto'
 import { useSyncExternalStore } from 'react'
 import { totp, parseOtpauth, base32Decode, secondsLeft } from '@pixelbrowser/tools-core'
 import { getState, update, putRecord, useStore } from './store'
-import { registerSecretCollection } from './passwords'
+import { registerSecretCollection, noteForSync, prepareSecretsForSync, onlyOn } from './passwords'
 
 const KEY = (id) => `totp_${id}`
 
@@ -36,12 +36,11 @@ async function storeTotp(id, data, { sync = true } = {}) {
   await SecureStore.setItemAsync(KEY(id), JSON.stringify(entry))
   const { secret, ...meta } = entry
   update((s) => (s.totpIndex = [...(s.totpIndex || []).filter((x) => x.id !== id), { id, ...meta }]))
-  if (sync && getState().syncPasswords) putRecord('totp', id, entry)
+  if (sync && getState().syncPasswords) noteForSync('totp', id, entry.updatedAt)
   return id
 }
 
 registerSecretCollection('totp', {
-  secret: 'secret',
   index: totpIndex,
   key: KEY,
   store: storeTotp,
@@ -87,13 +86,9 @@ export async function listTotp() {
   return out
 }
 
-/** Push everything saved so far (when "Sync passwords" is turned on). */
+/** Push every 2FA entry saved so far. passwords.js pushAllForSync() already includes them. */
 export async function pushTotpForSync() {
-  if (!getState().syncPasswords) return
-  for (const e of await listTotp()) {
-    const { id, ...rest } = e
-    putRecord('totp', id, rest)
-  }
+  prepareSecretsForSync(['totp'])
 }
 
 export function codeFor(entry, time = Date.now()) {
@@ -149,10 +144,11 @@ export async function currentCode(id) {
   return e ? codeFor(e) : null
 }
 
-/** Injected: types a one-time code into the page's 2FA box (or split digit boxes). */
-export function otpFillJS(code) {
+/** Injected: types a one-time code into the page's 2FA box (or split digit boxes), if the page is still on `origin`. */
+export function otpFillJS(code, origin) {
   return `(function(){
   try {
+    ${onlyOn(origin)}
     var C = ${JSON.stringify(String(code || ''))};
     function visible(el){ return !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length)); }
     function set(el, v){

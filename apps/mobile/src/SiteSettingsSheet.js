@@ -2,12 +2,12 @@
 // text size and always-translate for the page you're on.
 
 import { useEffect, useState } from 'react'
-import { Modal, View, Text, Pressable, ScrollView, StyleSheet } from 'react-native'
+import { Modal, View, Text, Pressable, ScrollView, StyleSheet, Alert } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { siteShieldsOn, setSiteShields } from './shields'
 import { useSite, setSite, resetSite, hostKey } from './site-settings'
 import { useStore } from './store'
-import { useHidden, removeHidden, forgetSupported, forgetSiteNow } from './site-tools'
+import { useHidden, removeHidden, forgetSupported, forgetScope, forgetSiteNow } from './site-tools'
 import { PButton, PSwitch } from './ui'
 import PixelIcon from './PixelIcon'
 import { C, px } from './theme'
@@ -111,9 +111,19 @@ export default function SiteSettingsSheet({ visible, url, onClose, onChanged }) 
                   label="CLEAR THIS SITE'S COOKIES NOW"
                   style={{ alignSelf: 'flex-start' }}
                   onPress={() => {
-                    const n = forgetSiteNow(url)
-                    onChanged?.('forgotten')
-                    setCleared(n < 0 ? "Couldn't clear this site" : 'Cleared. Other sites stay signed in.')
+                    const site = forgetScope(url)[0] || hostKey(url)
+                    Alert.alert(`Sign out of ${site}?`, `This clears cookies for everything on ${site}, so its other pages and apps are signed out too.`, [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Clear',
+                        style: 'destructive',
+                        onPress: () => {
+                          const n = forgetSiteNow(url)
+                          onChanged?.('forgotten')
+                          setCleared(n < 0 ? "Couldn't clear this site" : `Cleared ${site}. Other sites stay signed in.`)
+                        },
+                      },
+                    ])
                   }}
                 />
                 {!!cleared && <Text style={st.note}>{cleared}</Text>}

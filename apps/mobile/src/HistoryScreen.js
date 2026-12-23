@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react'
 import { Modal, View, Text, Pressable, FlatList, StyleSheet, Alert } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useStore, liveRecords, putRecord } from './store'
+import { useStore, liveRecords, putRecord, putRecords } from './store'
 import { PButton, PText, Field } from './ui'
 import PixelIcon from './PixelIcon'
 import { C, px } from './theme'
@@ -31,7 +31,8 @@ const timeOf = (t) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric
 
 /** Delete history visited at or after `since` (ms). */
 export function clearHistorySince(since) {
-  for (const r of liveRecords('history')) if ((r.data?.visitedAt || r.updatedAt) >= since) putRecord('history', r.id, null, { deleted: true })
+  const gone = liveRecords('history').filter((r) => (r.data?.visitedAt || r.updatedAt) >= since)
+  if (gone.length) putRecords('history', gone.map((r) => ({ id: r.id, data: null, deleted: true })))
 }
 
 export default function HistoryScreen({ visible, onClose, onOpen }) {
