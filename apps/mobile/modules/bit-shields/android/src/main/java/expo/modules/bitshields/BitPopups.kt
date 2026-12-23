@@ -198,19 +198,38 @@ object BitPopups {
         setPadding((14 * dp).toInt(), 0, (8 * dp).toInt(), 0)
         text = hostOf(opener.url) ?: "New window"
       }
-      val button = { label: String, color: String, action: () -> Unit ->
+      // The app's own buttons: pixel letters on a face with a light top edge and
+      // a dark bottom one.
+      val letters = try {
+        com.facebook.react.common.assets.ReactFontManager.getInstance().getTypeface("Jersey10", 0, activity.assets)
+      } catch (e: Throwable) { null }
+      val button = { label: String, face: String, light: String, ink: String, action: () -> Unit ->
+        val edge = (2 * dp).toInt()
+        val fill = { color: String -> android.graphics.drawable.ColorDrawable(Color.parseColor(color)) }
         Button(activity).apply {
           text = label
-          setTextColor(Color.parseColor("#0b0b16"))
-          setBackgroundColor(Color.parseColor(color))
+          isAllCaps = false
+          maxLines = 1
+          letters?.let { typeface = it }
+          textSize = 20f
+          includeFontPadding = false
+          stateListAnimator = null // no soft shadow
+          setTextColor(Color.parseColor(ink))
+          minWidth = 0
+          minimumWidth = 0
+          background = android.graphics.drawable.LayerDrawable(arrayOf<android.graphics.drawable.Drawable>(fill("#07060d"), fill(light), fill(face))).apply {
+            setLayerInset(1, 0, 0, 0, edge)
+            setLayerInset(2, 0, edge, 0, edge)
+          }
+          setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), edge)
           setOnClickListener { action() }
         }
       }
-      val asTab = button("OPEN AS TAB", "#f4f1ff") {
+      val asTab = button("Open as tab", "#3a3568", "#6a62a8", "#f4f1ff") {
         val url = child.url
         if (url != null && isWeb(url) && tab(url)) finish()
       }
-      val close = button("CLOSE", "#2dd4bf") { finish() }
+      val close = button("Close", "#2dd4bf", "#8ff0e0", "#0b0b16") { finish() }
       val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
       val full = ViewGroup.LayoutParams.MATCH_PARENT
       val header = LinearLayout(activity).apply {
@@ -219,8 +238,8 @@ object BitPopups {
         setBackgroundColor(Color.parseColor("#141428"))
         setPadding(0, (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
         addView(title, LinearLayout.LayoutParams(0, wrap, 1f))
-        addView(asTab, LinearLayout.LayoutParams(wrap, wrap).apply { marginEnd = (8 * dp).toInt() })
-        addView(close)
+        addView(asTab, LinearLayout.LayoutParams(wrap, (48 * dp).toInt()).apply { marginEnd = (8 * dp).toInt() })
+        addView(close, LinearLayout.LayoutParams(wrap, (48 * dp).toInt()))
       }
       val root = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL

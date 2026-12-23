@@ -220,7 +220,7 @@ time.sleep(3)
 ok('a background tab loads while this page stays', '/two' in hits and shows('/', 5))
 press('SMALLPOPUP')
 ok('tapped pop-up opens', shows('/popup'))
-tap('^CLOSE$', 5)
+tap('(?i)^close$', 5)
 ok('closing the pop-up shows the page', shows('/'))
 press('GETFILE')
 for _ in range(15):
