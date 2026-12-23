@@ -20,10 +20,59 @@ export const EXTRACT_PAGE = `(() => {
   };
 })()`
 
+// Describes one element the same way everywhere (look, the check right before
+// an action, and the focused element), so the guard rails judge real facts:
+// the accessible name AND the visible text, the field's <label>, and what
+// the form around it asks for. Values of secret fields never leave the page.
+const DESCRIBE = `(el) => {
+  const clean = (s, n) => String(s || '').replace(/\\s+/g, ' ').trim().slice(0, n);
+  const SECRET = /pass(word|wd|code|phrase)|\\bpin\\b|cvv|cvc|card.?(number|no)|cc-(number|csc|exp)|\\bssn\\b|social sec|security code|one-time-code|\\botp\\b|verification|2fa|iban|routing|account.?number/i;
+  const PERSONAL = /^(name|given-name|family-name|additional-name|email|tel|bday|sex|street-address|address-|postal-code|country|organization|username)|e-?mail|phone|first.?name|last.?name|full.?name|your name|street|address|post.?code|zip|birth/i;
+  const fieldText = (f) => clean([f.getAttribute('autocomplete'), f.getAttribute('aria-label'), f.labels && f.labels[0] && f.labels[0].innerText, f.placeholder, f.name, f.id].filter(Boolean).join(' | '), 300);
+  const isSecret = (f) => f.type === 'password' || SECRET.test(fieldText(f));
+  const isPersonal = (f) => f.type === 'email' || f.type === 'tel' || (f.getAttribute('autocomplete') || '').split(' ').some((t) => PERSONAL.test(t)) || PERSONAL.test(fieldText(f));
+  const isSearch = (f) => f.type === 'search' || f.getAttribute('role') === 'searchbox' || /^(q|s|query|search|keywords?|k)$/i.test(f.name || '') || /search/i.test(fieldText(f));
+  const tag = el.tagName.toLowerCase();
+  const button = tag === 'button' || (tag === 'input' && /^(submit|button|image|reset)$/.test(el.type));
+  const field = !button && (tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable);
+  const secret = field && tag !== 'select' && !el.isContentEditable && isSecret(el);
+  const label = field && !el.isContentEditable
+    ? clean(el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.placeholder || el.title || el.name, 80)
+    : clean(el.getAttribute('aria-label') || (el.isContentEditable ? el.getAttribute('data-placeholder') : el.innerText || (button && el.value)) || el.title || el.alt || el.name, 80);
+  const text = field ? '' : clean(el.innerText || (button && el.value), 80);
+  const f = el.form || (el.closest && el.closest('form'));
+  let form;
+  if (f) {
+    const fields = Array.from(f.elements || []).filter((x) => /^(INPUT|TEXTAREA|SELECT)$/.test(x.tagName) && !/^(hidden|submit|button|image|reset|checkbox|radio)$/.test(x.type));
+    form = {
+      action: clean(f.getAttribute('action'), 200),
+      search: f.getAttribute('role') === 'search' || (fields.length > 0 && fields.length < 4 && fields.some(isSearch) && !fields.some((x) => x.type === 'password' || x.tagName === 'TEXTAREA')),
+      secret: fields.some(isSecret),
+      personal: fields.some((x) => !isSearch(x) && isPersonal(x)),
+    };
+  }
+  return {
+    tag,
+    type: el.isContentEditable ? 'contenteditable' : (el.type || el.getAttribute('role') || undefined),
+    role: el.getAttribute('role') || undefined,
+    label,
+    text: text && text !== label ? text : undefined,
+    href: tag === 'a' ? (el.getAttribute('href') || '').slice(0, 120) : undefined,
+    value: (tag === 'input' || tag === 'textarea' || tag === 'select') && !secret ? String(el.value || '').slice(0, 60) : undefined,
+    autocomplete: el.getAttribute('autocomplete') || undefined,
+    name: el.name || undefined,
+    secret: secret || undefined,
+    personal: (field && !isSearch(el) && isPersonal(el)) || undefined,
+    search: (field && isSearch(el)) || undefined,
+    form,
+  };
+}`
+
 // Numbers every visible interactive element (data-pixel-ref) so the agent
 // can say "click 12". Elements in the viewport come first.
 export const SNAPSHOT_PAGE = `(() => {
-  const sel = 'a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [role=option], [role=combobox], [contenteditable=""], [contenteditable=true], [onclick]';
+  const describe = ${DESCRIBE};
+  const sel = 'a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=checkbox], [role=switch], [role=tab], [role=menuitem], [role=option], [role=combobox], [contenteditable=""], [contenteditable=true], [onclick]';
   const vh = window.innerHeight, vw = window.innerWidth;
   const items = [];
   document.querySelectorAll('[data-pixel-ref]').forEach((el) => el.removeAttribute('data-pixel-ref'));
@@ -42,22 +91,31 @@ export const SNAPSHOT_PAGE = `(() => {
   for (const { el, inView } of items.slice(0, 180)) {
     n += 1;
     el.setAttribute('data-pixel-ref', String(n));
-    const tag = el.tagName.toLowerCase();
-    const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || el.alt || el.name || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
-    out.push({
-      ref: n,
-      tag,
-      type: el.isContentEditable ? 'contenteditable' : (el.type || el.getAttribute('role') || undefined),
-      label,
-      href: tag === 'a' ? (el.getAttribute('href') || '').slice(0, 120) : undefined,
-      value: (tag === 'input' || tag === 'textarea' || tag === 'select') && el.type !== 'password' ? String(el.value || '').slice(0, 60) : undefined,
-      autocomplete: el.getAttribute('autocomplete') || undefined,
-      name: el.name || undefined,
-      inView,
-    });
+    out.push(Object.assign({ ref: n }, describe(el), { inView }));
   }
   const text = (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 3000);
   return { title: document.title, url: location.href, scrollY: Math.round(scrollY), pageHeight: document.body.scrollHeight, elements: out, text };
+})()`
+
+/**
+ * What element `ref` is right now. Run just before acting: a page can swap
+ * a button's text, or move the number to another button, after we looked.
+ */
+export function probeScript(ref) {
+  return `(() => {
+    const all = document.querySelectorAll('[data-pixel-ref="' + ${JSON.stringify(String(ref))} + '"]');
+    if (all.length !== 1) return { probe: true, ok: false, url: location.href };
+    return { probe: true, ok: true, url: location.href, el: (${DESCRIBE})(all[0]) };
+  })()`
+}
+
+/** The focused element: what pressing Enter or Space would act on. */
+export const FOCUSED_ELEMENT = `(() => {
+  let el = document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  if (!el || el === document.body || el === document.documentElement) return { focus: true, url: location.href, el: null };
+  if (el.tagName === 'IFRAME') return { focus: true, url: location.href, el: { tag: 'iframe', label: '' } };
+  return { focus: true, url: location.href, el: (${DESCRIBE})(el) };
 })()`
 
 const FIND = (ref) => `document.querySelector('[data-pixel-ref="' + ${JSON.stringify(String(ref))} + '"]')`
@@ -70,15 +128,26 @@ const FLASH = `(el) => {
   setTimeout(() => box.remove(), 900);
 }`
 
-/** Scroll an element into view and return its center (for real mouse clicks on desktop). */
+/**
+ * Scroll an element into view and return its center (for real mouse clicks on
+ * desktop). Fails when something else sits on top of it there, because the
+ * click would land on that instead of on what was checked.
+ */
 export function locateScript(ref) {
   return `(() => {
     const el = ${FIND(ref)};
     if (!el) return { ok: false, message: 'Element ${ref} is gone. Call look again.' };
     el.scrollIntoView({ block: 'center', inline: 'center' });
     const r = el.getBoundingClientRect();
+    const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+    const hit = document.elementFromPoint(x, y);
+    const control = (n) => n && n.closest && (n.closest('a[href],button,summary,[role=button],[role=link]') || n);
+    const label = hit && hit.closest && hit.closest('label');
+    if (hit && !el.contains(hit) && !hit.contains(el) && control(hit) !== control(el) && !(label && label.control === el) && !(hit.shadowRoot)) {
+      return { ok: false, message: 'Something else covers element ${ref} (a pop-up or banner?). Look again.' };
+    }
     (${FLASH})(el);
-    return { ok: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    return { ok: true, x, y };
   })()`
 }
 

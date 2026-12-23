@@ -230,7 +230,8 @@ export function putRecords(collection, items) {
   const now = Date.now()
   // By hand instead of with update(): this runs on every page, and history is long.
   const next = { ...state.records[collection] }
-  for (const { id, data, deleted = false, updatedAt = now } of items) next[id] = { id, updatedAt, deviceId: state.deviceId, deleted, data: deleted ? null : tidy(collection, data) }
+  // Always later than the version it replaces, or sync would skip the change.
+  for (const { id, data, deleted = false, updatedAt = Math.max(now, (next[id]?.updatedAt || 0) + 1) } of items) next[id] = { id, updatedAt, deviceId: state.deviceId, deleted, data: deleted ? null : tidy(collection, data) }
   state.records = { ...state.records, [collection]: next }
   tell()
   disk.changed()

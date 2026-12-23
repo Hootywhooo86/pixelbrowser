@@ -138,9 +138,9 @@ object BitPopups {
     try { view.destroy() } catch (e: Throwable) {}
   }
 
-  private class Popup(private val parent: WebView, private val chrome: WebChromeClient?, private val activity: Activity, private val isDialog: Boolean) {
+  private class Popup(private val opener: WebView, private val chrome: WebChromeClient?, private val activity: Activity, private val isDialog: Boolean) {
     val child = WebView(activity)
-    private val private = BitProfiles.isPrivate(parent)
+    private val private = BitProfiles.isPrivate(opener)
     private var finished = false
     private var shown = false
     private var decided = false // do we know yet whether this is a dialog or a tab?
@@ -158,8 +158,8 @@ object BitPopups {
 
     private fun setUp() {
       // First, before anything else touches the new WebView (see BitProfiles).
-      BitProfiles.inherit(parent, child)
-      val from = parent.settings
+      BitProfiles.inherit(opener, child)
+      val from = opener.settings
       child.settings.apply {
         javaScriptEnabled = true
         domStorageEnabled = true
@@ -180,7 +180,7 @@ object BitPopups {
       // A pop-up that turns out to be a file (a label PDF, an invoice): hand it to
       // the app like any other download, which opens PDFs in the viewer.
       child.setDownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
-        val taken = try { BitShields.offerDownload(child, child.url ?: parent.url, url, userAgent, contentDisposition, mimetype, contentLength) } catch (e: Throwable) { false }
+        val taken = try { BitShields.offerDownload(child, child.url ?: opener.url, url, userAgent, contentDisposition, mimetype, contentLength) } catch (e: Throwable) { false }
         if (!taken) tab(url)
         finish()
       }
@@ -196,7 +196,7 @@ object BitPopups {
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.START // the end of an address is the part that matters
         setPadding((14 * dp).toInt(), 0, (8 * dp).toInt(), 0)
-        text = hostOf(parent.url) ?: "New window"
+        text = hostOf(opener.url) ?: "New window"
       }
       val button = { label: String, color: String, action: () -> Unit ->
         Button(activity).apply {
@@ -292,7 +292,7 @@ object BitPopups {
         // Not asked about above: a form sent to a new window. Opening it again as
         // a tab would lose what the form sent, so it stays here.
         if (!decided && url != null && !url.startsWith("about:")) { decided = true; show() }
-        title.text = hostOf(url) ?: hostOf(parent.url) ?: "New window"
+        title.text = hostOf(url) ?: hostOf(opener.url) ?: "New window"
       }
 
       override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) {

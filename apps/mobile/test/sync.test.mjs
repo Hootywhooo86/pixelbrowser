@@ -136,7 +136,10 @@ test('deleting and editing travel both ways, and the newer edit wins', async () 
   assert.equal((await app.passwords.findLogins('https://a.example/')).length, 0)
 })
 
-test('syncNow also syncs family shares, and they are encrypted on disk', async () => {
+test('syncNow also syncs family shares, and they are encrypted on disk', async (t) => {
+  // The clock stands still: two changes in the same millisecond must both arrive.
+  const at = Date.now()
+  t.mock.method(Date, 'now', () => at)
   const phone = resetPhone()
   const app = await boot()
   app.store.update((s) => (s.sync.server = SERVER))

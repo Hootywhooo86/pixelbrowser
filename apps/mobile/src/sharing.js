@@ -136,7 +136,8 @@ async function syncShareNow(id) {
   const records = { ...(getState()?.shareRecords?.[id] || {}) }
   // Record local changes (new, edited, removed) as this device's writes.
   const mine = await outgoing(share)
-  const now = Date.now()
+  // Always later than what was last sent, or the change would never go out.
+  const now = Math.max(Date.now(), (share.lastPushedAt || 0) + 1, ...Object.values(records).filter((r) => r.deviceId === deviceId).map((r) => r.updatedAt + 1))
   for (const [rid, data] of Object.entries(mine)) {
     const cur = records[rid]
     if (!cur || cur.deleted || JSON.stringify(cur.data) !== JSON.stringify(data)) records[rid] = { id: rid, updatedAt: now, deviceId, deleted: false, data }
