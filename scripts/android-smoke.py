@@ -110,7 +110,7 @@ if old:
     ok('old version starts', front() == PKG)
     view(SITE + '/two')
     ok('old version opens a page', bool(find('Page /two')))
-    if tap('^Menu$') and not tap('^PIN THIS TAB$', 5):
+    if tap('^Menu$') and not tap('(?i)^pin (this )?tab$', 5):
         adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     time.sleep(4)
     adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
