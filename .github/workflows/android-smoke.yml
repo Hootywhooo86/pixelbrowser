@@ -41,7 +41,11 @@ jobs:
           export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME" smoke
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          (yes || true) | sdkmanager --install emulator platform-tools "$IMG" > /dev/null
+          # The download is big and sometimes gets cut off.
+          for try in 1 2 3; do
+            (yes || true) | sdkmanager --install emulator platform-tools "$IMG" > /dev/null && break
+            [ $try = 3 ] && exit 1; sleep 15
+          done
           echo no | avdmanager create avd -n smoke -k "$IMG" -d pixel_6 --force
           emulator -list-avds; df -h / | tail -1
           nohup emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -partition-size 4096 > smoke/emulator.log 2>&1 &
