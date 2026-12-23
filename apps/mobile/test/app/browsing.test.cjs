@@ -382,3 +382,30 @@ test('every Settings row that has its own screen opens it', async () => {
   }
   for (const l of labels) assert.ok(opened.includes(l), `${l} did not open`)
 })
+
+test('typing suggests pages you know; tapping one opens it, or goes to its tab', async () => {
+  await app.event('onOpenTab', { url: A, private: false }) // earlier tests may have left a private tab in front
+  await app.go('https://lamps.example/blue')
+  await app.load('https://lamps.example/blue', { title: 'Blue lamps' })
+  await app.flush(900)
+  await app.event('onOpenTab', { url: B, private: false })
+  await app.load(B)
+  await app.type('lamps')
+  await app.press(/^Blue lamps, Open tab/)
+  assert.equal(app.view().props.source.uri, 'https://lamps.example/blue')
+  assert.ok(!app.has('Address and search bar'), 'the address bar is put away')
+})
+
+test('a private tab is never suggested outside private tabs', async () => {
+  await app.event('onOpenTab', { url: 'https://secret.example/plan', private: true })
+  await app.load('https://secret.example/plan', { title: 'Secret plan' })
+  await app.event('onOpenTab', { url: A, private: false })
+  await app.type('secret')
+  assert.ok(!app.has(/Secret plan/))
+})
+
+test('the shipping desk opens from the menu', async () => {
+  await app.press('Menu')
+  await app.press('Shipping desk')
+  assert.ok(/Open today's labels/.test(app.text()))
+})

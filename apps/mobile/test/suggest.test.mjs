@@ -121,8 +121,12 @@ test('1,800 history items: each keystroke stays under 8ms', () => {
   assert.ok(times.at(-1) < 8, `${times.at(-1)}ms`)
 })
 
-test('live suggestions: on by default only where the engine has its own', () => {
-  for (const e of ['duckduckgo', 'brave', 'google', 'bing', 'ecosia', 'qwant', 'kagi']) assert.ok(liveOn({ searchEngine: e }), e)
+test('live suggestions: on by default only for private engines that have their own', () => {
+  for (const e of ['duckduckgo', 'brave', 'qwant', 'kagi']) assert.ok(liveOn({ searchEngine: e }), e)
+  for (const e of ['google', 'bing', 'ecosia']) {
+    assert.ok(!liveOn({ searchEngine: e }), e)
+    assert.ok(liveOn({ searchEngine: e, searchSuggestions: true }), e)
+  }
   for (const e of ['startpage', 'mojeek', 'custom', 'constructor']) {
     assert.equal(hasLive(e), false)
     assert.equal(liveOn({ searchEngine: e, searchSuggestions: true }), false)
@@ -143,7 +147,7 @@ test('things that must never be sent while typing', () => {
     assert.ok(looksPrivate(s), s)
   for (const s of ['blue lamp', 'weather 90210', 'iphone 15 case', 'eBay', 'McDonalds near me', 'best pizza in calgary', 'password manager', "what's on tv", 'c++ tutorial', 'and/or', 'café', 'ps5', 'world cup 2026'])
     assert.ok(!looksPrivate(s), s)
-  const state = { searchEngine: 'google' }
+  const state = { searchEngine: 'brave' }
   assert.ok(mayAskLive('blue lamp', state, false))
   assert.ok(!mayAskLive('blue lamp', state, true))
   assert.ok(!mayAskLive('b', state, false))

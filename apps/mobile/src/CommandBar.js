@@ -29,6 +29,7 @@ export const ACTIONS = [
   { id: 'askBitter', title: 'Ask Bitter', icon: 'bitter', words: 'ai question summarize' },
   { id: 'takeOver', title: 'Let Bitter take over', icon: 'takeover', words: 'agent' },
   { id: 'packages', title: 'Packages', icon: 'packages', words: 'tracking shipping parcel' },
+  { id: 'shipping', title: 'Shipping desk', icon: 'print', words: 'labels invoices shippo orders' },
   { id: 'notes', title: 'Notes', icon: 'notes', words: 'clips' },
   { id: 'readingList', title: 'Reading list', icon: 'readinglist', words: 'read later offline' },
   { id: 'bookmarks', title: 'Bookmarks', icon: 'bookmarks', words: '' },

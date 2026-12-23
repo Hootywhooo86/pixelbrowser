@@ -193,11 +193,12 @@ async function start() {
   const handlers = (label) => r.root.findAll((n) => typeof n.props.onPress === 'function' && (typeof label === 'string' ? n.props.accessibilityLabel === label || n.props.label === label : label.test(n.props.accessibilityLabel || n.props.label || '')))
 const field = () => r.root.findAll((n) => n.props.accessibilityLabel === 'Address and search bar' && n.props.onSubmitEditing)[0]
   // The address bar shows the site's name until you tap it; a new tab has its own search box.
-  const type = async (text) => {
+  const type = async (text, submit = true) => {
     const name = r.root.findAll((n) => n.props.accessibilityHint === 'Edit the address or search' && n.props.onPress)[0]
     if (name) await act(async () => { name.props.onPress() })
     const box = () => field() || r.root.findAll((n) => n.props.onSubmitEditing && /search/i.test(n.props.placeholder || ''))[0]
     await act(async () => { box().props.onChangeText(text) })
+    if (!submit) return
     await act(async () => { box().props.onSubmitEditing({ nativeEvent: { text } }) })
   }
   // The page on screen (hidden tabs have one too).
@@ -208,6 +209,8 @@ const field = () => r.root.findAll((n) => n.props.accessibilityLabel === 'Addres
     text: () => JSON.stringify(r.toJSON()),
     has: (label) => handlers(label).length > 0,
     press: async (label) => { const h = handlers(label)[0]; if (!h) throw new Error(`no button ${label}`); await act(async () => { await h.props.onPress() }); await flush() },
+    // Typing without pressing Go, for the suggestions.
+    type: async (text) => { await type(text, false); await flush() },
     go: async (text) => { await type(text); await flush() },
     // A page loading all the way.
     load: async (url, x = {}) => {

@@ -295,7 +295,8 @@ export function trimHistory(records) {
 export async function addHistory(url, title) {
   if (!/^https?:/.test(url) || url.length > MAX_URL) return
   const id = (await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, url)).slice(0, 24)
-  putRecord('history', id, { url, title: String(title || url).slice(0, MAX_TITLE), visitedAt: Date.now() })
+  const had = state.records.history?.[id]
+  putRecord('history', id, { url, title: String(title || url).slice(0, MAX_TITLE), visitedAt: Date.now(), visits: Math.min(999, (had && !had.deleted ? had.data?.visits || 1 : 0) + 1) })
   const kept = trimHistory(state.records.history)
   if (kept !== state.records.history) update((s) => (s.records.history = kept))
 }

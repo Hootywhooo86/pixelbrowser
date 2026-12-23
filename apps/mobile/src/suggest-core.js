@@ -322,9 +322,9 @@ export const hasLive = (engine) => Object.prototype.hasOwnProperty.call(LIVE, en
 
 export const engineName = (engine) => SEARCH_ENGINES[engine]?.label || SEARCH_ENGINES.duckduckgo.label
 
-/** Is the setting on? Not set yet = on, for engines that have suggestions. */
+/** Is the setting on? Not set yet = on for private engines, off for ones that track you. */
 export function liveOn(state) {
-  return hasLive(state?.searchEngine) && state?.searchSuggestions !== false && !state?.kids?.on
+  return hasLive(state?.searchEngine) && (state?.searchSuggestions ?? !!SEARCH_ENGINES[state?.searchEngine || 'duckduckgo']?.private) && !state?.kids?.on
 }
 
 const SECRET_WORDS = /\b(pass(word|code|phrase|wd)?|pwd|pin|cvv|cvc|otp|ssn|iban|secret|api ?key|token|login)\b\s*(is\b|:|=|\d)/i

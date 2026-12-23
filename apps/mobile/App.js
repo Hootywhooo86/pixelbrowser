@@ -67,6 +67,8 @@ import { addNote, CLIP_JS } from './src/notes'
 import ReadingListScreen from './src/ReadingListScreen'
 import { saveForLater } from './src/readlater'
 import CommandBar, { firstResult } from './src/CommandBar'
+import AddressSuggestions, { warmSuggestions } from './src/AddressSuggestions'
+import ShippingDeskScreen from './src/ShippingDeskScreen'
 import { useBottomBarGestures, neighbourTab } from './src/gestures'
 import { VoiceButton } from './src/voice'
 import MediaSheet from './src/MediaSheet'
@@ -252,6 +254,7 @@ export default function App() {
       startSync()
       startPasswordSync()
       clearPrivateData() // private tabs from last time are forgotten
+      setTimeout(warmSuggestions, 3000)
       installCrashHandler()
       initShields().catch(() => {})
       initPhishing().catch(() => {})
@@ -1192,6 +1195,19 @@ function Browser() {
     setTimeout(() => reloadTab(active.id), 50)
   }
 
+  // Suggestions under the address bar.
+  const suggestTabs = useMemo(
+    () => tabs.filter((t) => !!t.private === !!active.private && /^https?:/i.test(t.url || '')).map((t) => ({ id: t.id, url: t.url, title: t.title, private: t.private })),
+    [tabs, active.private]
+  )
+  const pickSuggestion = (p) => {
+    Keyboard.dismiss()
+    setEditing(false)
+    setAddress('')
+    if (p.type === 'tab') setActiveId(p.id)
+    else navigate(active.id, p.type === 'open' ? p.url : searchFor(p.text, aiEnabled))
+  }
+
   // Command bar: type ">" in the address bar.
   const runCommand = (id, arg) => {
     setEditing(false)
@@ -1215,6 +1231,7 @@ function Browser() {
       askBitter: () => setAiOpen(true),
       takeOver,
       packages: () => setTool('packages'),
+      shipping: () => setTool('shipping'),
       notes: () => setTool('notes'),
       readingList: () => setTool('reading'),
       bookmarks: () => setBookmarksOpen(true),
@@ -1624,6 +1641,7 @@ function Browser() {
         { id: 'reading', label: 'Reading list', icon: 'readinglist', onPress: () => setTool('reading') },
         { id: 'notes', label: 'Notes', icon: 'notes', onPress: () => setTool('notes') },
         { id: 'packages', label: 'Packages', icon: 'packages', onPress: () => setTool('packages') },
+        { id: 'shipping', label: 'Shipping desk', icon: 'print', onPress: () => setTool('shipping') },
         { id: 'reopen', label: 'Reopen tab', icon: 'undo', onPress: reopenClosed },
         { id: 'scan', label: 'Scan QR', icon: 'scan', onPress: () => setQr('scan') },
       ],
@@ -1725,6 +1743,9 @@ function Browser() {
 
       {/* pages */}
       <View style={[{ flex: 1 }, wide && { flexDirection: 'row' }]}>
+      {editing && !address.startsWith('>') && (
+        <AddressSuggestions query={address === active.url ? '' : address} tabs={suggestTabs} activeId={active.id} isPrivate={isPrivate} onFill={setAddress} onPick={pickSuggestion} />
+      )}
       <View style={[{ flex: 1 }, agentActive && !fullscreen && st.agentFrame]}>
         <View ref={pageArea} collapsable={false} style={{ flex: 1 }}>
           {tabs.map((t) => (
@@ -1952,6 +1973,17 @@ function Browser() {
                 setAiRequest({ input: 'What is the delivery status of this package? Summarize where it is and when it should arrive.', mode: 'ask', includePage: true, nonce: Date.now() })
               }, 4000)
             }}
+          />
+        )}
+      </Screen>
+      <Screen open={tool === 'shipping'}>
+        {() => (
+          <ShippingDeskScreen
+            visible={tool === 'shipping'}
+            onClose={() => setTool(null)}
+            onOpen={(u) => (setTool(null), openTab(u))}
+            page={onWeb ? { url: active.url, title: active.title, private: isPrivate } : null}
+            runOnPage={(js) => browser.run(active.id, js)}
           />
         )}
       </Screen>

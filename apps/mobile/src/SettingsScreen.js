@@ -20,6 +20,7 @@ import { IconButton, PButton, PText, Field, PSwitch, PHeader, PProgress, ScreenH
 import PixelFrame, { U } from './pixel/PixelFrame'
 import { VoiceButton } from './voice'
 import PixelIcon from './PixelIcon'
+import { SearchSuggestionsRow } from './AddressSuggestions'
 import { C, setTheme, px, sys } from './theme'
 import { DARK_CHOICES, darkSitesSupported } from './dark-sites'
 import { phoneFolderSupported } from './phone-downloads'
@@ -865,6 +866,7 @@ function SearchPage() {
         </>
       )}
       <ErrorText error={error} />
+      <SearchSuggestionsRow />
     </>
   )
 }
