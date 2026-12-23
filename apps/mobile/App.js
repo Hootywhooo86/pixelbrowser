@@ -2160,7 +2160,7 @@ const st = StyleSheet.create({
   miniText: { color: C.muted, fontSize: 12 },
   progress: { height: 4, backgroundColor: C.edge },
   offerText: { flex: 1, color: C.ink, fontSize: 14 },
-  lock2: { ...StyleSheet.absoluteFillObject, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 28 },
+  lock2: { ...StyleSheet.absoluteFill, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 28 },
   errorBody: { color: C.ink, fontSize: 16, lineHeight: 24, textAlign: 'center' },
   update: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#2a1a05', borderBottomWidth: 3, borderBottomColor: C.orange },
   updateText: { flex: 1, ...px(7), color: C.orange },
@@ -2196,6 +2196,6 @@ const st = StyleSheet.create({
   stripX: { ...px(9), color: C.muted },
   stripNew: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: C.edge },
   side: { width: 380, borderLeftWidth: 3, borderLeftColor: C.edge, backgroundColor: C.panel },
-  lock: { ...StyleSheet.absoluteFillObject, backgroundColor: C.purpleDark, alignItems: 'center', justifyContent: 'center', gap: 16 },
+  lock: { ...StyleSheet.absoluteFill, backgroundColor: C.purpleDark, alignItems: 'center', justifyContent: 'center', gap: 16 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', padding: 14, backgroundColor: C.panel, borderBottomWidth: 3, borderBottomColor: C.edge },
 })

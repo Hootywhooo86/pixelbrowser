@@ -25,11 +25,26 @@ PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title
 <script>if(location.pathname=='/')setTimeout(function(){window.open('/ad')},800)</script>"""
 
 
+def make_pdf():
+    """One page filled with a colour the check can look for."""
+    draw = b'0.5 0 0.25 rg 0 0 200 200 re f'
+    parts = [b'<</Type/Catalog/Pages 2 0 R>>', b'<</Type/Pages/Kids[3 0 R]/Count 1>>',
+             b'<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Resources<<>>/Contents 4 0 R>>',
+             b'<</Length %d>>stream\n%s\nendstream' % (len(draw), draw)]
+    out, at = b'%PDF-1.4\n', []
+    for i, p in enumerate(parts, 1):
+        at.append(len(out))
+        out += b'%d 0 obj%s endobj\n' % (i, p)
+    xref = len(out)
+    out += b'xref\n0 5\n0000000000 65535 f \n' + b''.join(b'%010d 00000 n \n' % a for a in at)
+    return out + b'trailer<</Size 5/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF' % xref
+
+
 class Web(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         hits.append(self.path)
         pdf = self.path.endswith('.pdf')
-        body = b'%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF' if pdf else PAGE.replace('BAND', BANDS.get(self.path, '000000')).replace('PATH', self.path).encode()
+        body = make_pdf() if pdf else PAGE.replace('BAND', BANDS.get(self.path, '000000')).replace('PATH', self.path).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/pdf' if pdf else 'text/html')
         self.send_header('Content-Length', str(len(body)))
@@ -192,11 +207,16 @@ ok('tapped pop-up opens', shows('/popup'))
 tap('^CLOSE$', 5)
 ok('closing the pop-up shows the page', shows('/'))
 press('GETFILE')
-time.sleep(5)
+for _ in range(15):
+    if colour('800040'):
+        break
+    time.sleep(1)
+ok('a PDF can be seen in the viewer', bool(colour('800040')))
 ok('file link downloads', '/file.pdf' in hits and front() == PKG)
 adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
 view('http://127.0.0.1:1/')
 ok('a dead address shows the error page', bool(find('(?i)^try again$')))
+ok('the error page covers the whole page', not colour('ffffff', 0.05))
 tall = [int(b[3]) - int(b[1]) for n in nodes() if re.search('(?i)^try again$', n.get('content-desc') or '') for b in [re.findall(r'\d+', n.get('bounds'))]]
 ok('its buttons are a normal size', bool(tall) and max(tall) < 220)
 view(SITE + '/two')

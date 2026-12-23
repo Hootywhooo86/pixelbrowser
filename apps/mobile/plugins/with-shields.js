@@ -382,10 +382,11 @@ const MANAGER = [
     '    @NonNull\n    @Override\n    protected RNCWebViewWrapper createViewInstance(@NonNull ThemedReactContext context) {\n',
     `    ${MARK}
     // A private tab has to be private from the start: see RNCWebView's constructor.
+    // hasKey first: getBoolean crashes when a WebView (the PDF viewer) has no such prop.
     @NonNull
     @Override
     protected RNCWebViewWrapper createViewInstance(int reactTag, @NonNull ThemedReactContext context, @Nullable com.facebook.react.uimanager.ReactStylesDiffMap initialProps, @Nullable com.facebook.react.uimanager.StateWrapper stateWrapper) {
-        BitShieldsHook.nextIsPrivate = initialProps != null && initialProps.getBoolean("incognito", false);
+        BitShieldsHook.nextIsPrivate = initialProps != null && initialProps.hasKey("incognito") && initialProps.getBoolean("incognito", false);
         try {
             return super.createViewInstance(reactTag, context, initialProps, stateWrapper);
         } finally {
