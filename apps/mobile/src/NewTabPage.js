@@ -11,7 +11,11 @@ import { progressOf } from './xp-core'
 import { VoiceButton } from './voice'
 import { Field, PButton, PHeader, PProgress } from './ui'
 import PixelFrame, { U } from './pixel/PixelFrame'
-import Scene, { useTimeOfDay } from './pixel/Scene'
+import Scene from './pixel/Scene'
+import { artUnit } from './pixel/PixelImage'
+import { SCENE_SIZE } from './pixel/sprites'
+import { useWorld } from './pixel/useWorld'
+import MyWorldScreen from './MyWorldScreen'
 import SiteIcon, { hostOf } from './pixel/SiteIcon'
 import PixelIcon from './PixelIcon'
 import { C, px, sys } from './theme'
@@ -40,13 +44,18 @@ function toUrl(text) {
   return ''
 }
 
-const SCENE_H = 372 // the whole picture at 2dp per art pixel
-const SEARCH_UP = 46 // how far the search box reaches into it
+// The picture's own pixels are about 2dp, but always a whole number of screen
+// pixels, so the page is measured in them. Otherwise the search box would
+// cover Bitter's feet on some screens.
+const SCENE_U = artUnit('scene/day-back', 2)
+const SEARCH_ROWS = 23 // how far the search box reaches into the picture
+const CUT_ROWS = 82 // hidden at the top on short screens
 
 /**
  * The page is made to start at the very top of the screen, under the status
  * bar, with the address bar hidden. paused: stop the scene, e.g. while a
- * sheet covers the page.
+ * sheet covers the page. Private tabs get a calm lake with no level, weather
+ * or personal numbers.
  */
 export default function NewTabPage({ onSubmit, onOpen, pinnedTabs = [], onSelectTab, quests, paused = false, isPrivate = false }) {
   const { width: winW, height: winH } = useWindowDimensions()
@@ -58,12 +67,14 @@ export default function NewTabPage({ onSubmit, onOpen, pinnedTabs = [], onSelect
   const streak = useStore((s) => s.xp?.streak || 0)
   useRecords('tabs')
   const later = useRecords('readlater')
-  const time = useTimeOfDay()
   const [width, setWidth] = useState(winW)
   const [text, setText] = useState('')
   const [adding, setAdding] = useState(false)
   const [newUrl, setNewUrl] = useState('')
   const [visible, setVisible] = useState(true) // is the scene on screen?
+  const [worldOpen, setWorldOpen] = useState(false)
+  const animate = visible && !paused && !worldOpen
+  const { time, world } = useWorld({ calm: isPrivate, on: !paused && !worldOpen })
 
   const shortcuts = shortcutsOf(ntp)
   const remote = showSynced && !isPrivate ? remoteTabs().filter((d) => d.tabs.length) : []
@@ -78,7 +89,7 @@ export default function NewTabPage({ onSubmit, onOpen, pinnedTabs = [], onSelect
 
   // On short or sideways screens show the lower part of the picture only.
   const short = winH < 600
-  const sceneH = short ? 208 : SCENE_H
+  const sceneH = (SCENE_SIZE.h - (short ? CUT_ROWS : 0)) * SCENE_U
   const cols = width >= 700 ? 8 : 4
   const wide = width >= 700
 
@@ -104,7 +115,7 @@ export default function NewTabPage({ onSubmit, onOpen, pinnedTabs = [], onSelect
       scrollEventThrottle={200}
       onScroll={(e) => setVisible(e.nativeEvent.contentOffset.y < sceneH - 40)}
     >
-      <Scene time={time} width={width} height={sceneH} cut={short ? 82 : 0} globe={!short} bitter="idle" animate={visible && !paused} />
+      <Scene time={time} width={width} height={sceneH} cut={short ? CUT_ROWS : 0} globe={!short} bitter="idle" animate={animate} world={world} />
 
       <View style={[st.body, wide && st.bodyWide]}>
         <PixelFrame variant="input" style={st.search}>
@@ -146,7 +157,7 @@ export default function NewTabPage({ onSubmit, onOpen, pinnedTabs = [], onSelect
           </View>
         )}
 
-        {ntp?.showStats !== false && (
+        {ntp?.showStats !== false && !isPrivate && (
           <PixelFrame variant="panel" style={st.stats}>
             <View style={st.blocked} accessible accessibilityLabel={`${fmt(blocked)} ads and trackers blocked`}>
               <PixelIcon name="shield" size={32} />
@@ -156,10 +167,11 @@ export default function NewTabPage({ onSubmit, onOpen, pinnedTabs = [], onSelect
               </View>
             </View>
             <View style={st.statLine} />
-            <View style={st.level} accessible accessibilityLabel={`Level ${xp.level}${streak ? `, ${streak} day streak` : ''}`}>
+            <Pressable style={st.level} onPress={() => setWorldOpen(true)} accessibilityRole="button" accessibilityLabel={`Level ${xp.level}${streak ? `, ${streak} day streak` : ''}. Open my world`}>
               <Text style={[st.big, { color: C.orangeText }]} numberOfLines={1}>Level {xp.level}</Text>
               <PProgress value={xp.pct} segments={10} color={C.orange} style={{ marginTop: 5 }} />
-            </View>
+              <Text style={[st.small, { marginTop: 3 }]} numberOfLines={1}>See my world</Text>
+            </Pressable>
           </PixelFrame>
         )}
 
@@ -167,7 +179,7 @@ export default function NewTabPage({ onSubmit, onOpen, pinnedTabs = [], onSelect
           <Row icon={next.icon} title={`Continue reading: ${next.title}`} sub={next.sub} arrow onPress={() => onOpen(next.url)} />
         )}
 
-        {quests?.length > 0 && (
+        {quests?.length > 0 && !isPrivate && (
           <>
             <PHeader>This week's quests</PHeader>
             <PixelFrame variant="panel" style={st.list}>
@@ -206,6 +218,7 @@ export default function NewTabPage({ onSubmit, onOpen, pinnedTabs = [], onSelect
           )
         })}
       </View>
+      {isPrivate ? null : <MyWorldScreen visible={worldOpen} onClose={() => setWorldOpen(false)} />}
     </ScrollView>
   )
 }
@@ -240,7 +253,7 @@ function Row({ title, sub, url, icon, arrow, onPress }) {
 
 const st = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: C.bg },
-  body: { marginTop: -SEARCH_UP, paddingHorizontal: 14, width: '100%', maxWidth: 560, alignSelf: 'center' },
+  body: { marginTop: -SEARCH_ROWS * SCENE_U, paddingHorizontal: 14, width: '100%', maxWidth: 560, alignSelf: 'center' },
   bodyWide: { maxWidth: 760 },
   search: { height: 64, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 },
   searchIcon: { width: 44, alignItems: 'center' },
@@ -255,7 +268,7 @@ const st = StyleSheet.create({
   big: { ...px(26), color: C.tealText },
   small: { ...sys(13, 17), color: C.muted },
   statLine: { width: U, alignSelf: 'stretch', marginVertical: 4, marginHorizontal: 12, backgroundColor: C.edge },
-  level: { width: 112 },
+  level: { width: 112, minHeight: 56, justifyContent: 'center' },
   list: { paddingHorizontal: 12, paddingVertical: 4 },
   line: { borderTopWidth: U, borderTopColor: C.hover },
   quest: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },

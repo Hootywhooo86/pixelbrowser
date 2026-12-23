@@ -1,57 +1,21 @@
 // The living scene behind the new tab page and the "something went wrong"
-// pages. Only the pictures for the current time of day are used. At most four
-// loops run, all on the native driver and all moving in whole art pixels.
-import { memo, useEffect, useRef, useState } from 'react'
-import { Animated, AppState, Easing, StyleSheet, View } from 'react-native'
+// pages. Only the pictures for the current time of day are used. At most five
+// loops run (one of them the weather), all on the native driver and all moving
+// in whole art pixels.
+import { memo, useEffect, useState } from 'react'
+import { Animated, StyleSheet, View } from 'react-native'
 import PixelImage, { artUnit } from './PixelImage'
 import { SCENE_SIZE, SPRITES } from './sprites'
 import { useCanAnimate } from './motion'
+import { steps, useLoop } from './loops'
+import { Aurora, Things, VEIL, Weather, WorldImage, isGrey } from './WorldParts'
+import { timeOfDay } from '../world-core'
 import Mascot from '../Mascot'
 import { RAMPS } from '../themes'
 
-/** dawn 5-8, day 8-17, dusk 17-20, night otherwise. */
-export const timeOfDay = (hour = new Date().getHours()) => (hour >= 5 && hour < 8 ? 'dawn' : hour >= 8 && hour < 17 ? 'day' : hour >= 17 && hour < 20 ? 'dusk' : 'night')
+export { timeOfDay }
 
-/** The current time of day, rechecked every few minutes and when the app comes back. */
-export function useTimeOfDay() {
-  const [time, setTime] = useState(timeOfDay)
-  useEffect(() => {
-    const check = () => setTime(timeOfDay())
-    const timer = setInterval(check, 5 * 60000)
-    const sub = AppState.addEventListener('change', check)
-    return () => {
-      clearInterval(timer)
-      sub?.remove?.()
-    }
-  }, [])
-  return time
-}
-
-// Hold each value, then jump: [a, b, c] over 0..1, so nothing lands between pixels.
-function steps(value, list) {
-  const n = list.length
-  const inputRange = []
-  const outputRange = []
-  list.forEach((v, i) => {
-    inputRange.push(i / n + (i ? 0.0001 : 0), (i + 1) / n)
-    outputRange.push(v, v)
-  })
-  return value.interpolate({ inputRange, outputRange })
-}
-
-function useLoop(on, duration) {
-  const value = useRef(new Animated.Value(0)).current
-  useEffect(() => {
-    if (!on) return
-    const loop = Animated.loop(Animated.timing(value, { toValue: 1, duration, easing: Easing.linear, useNativeDriver: true, isInteraction: false }))
-    loop.start()
-    return () => {
-      loop.stop()
-      value.setValue(0)
-    }
-  }, [on, duration])
-  return value
-}
+const PLAIN = {}
 
 const Part = ({ name, unit, u, x, y }) => {
   const sprite = SPRITES[name]
@@ -64,16 +28,20 @@ const Part = ({ name, unit, u, x, y }) => {
  * Wider than the picture? It repeats, mirrored, so the edges always meet.
  * cut: art rows hidden at the top (for short screens). bitter: a Mascot state,
  * or null. animate: false stops every loop.
+ * world: { season, weather, items } from world-core's worldFor(); without it
+ * this is the plain summer lake.
  */
-export default memo(function Scene({ time = 'night', width, height, globe = true, bitter = 'idle', bigBitter = false, cut = 0, animate = true, unit = 2, style }) {
+export default memo(function Scene({ time = 'night', width, height, globe = true, bitter = 'idle', bigBitter = false, cut = 0, animate = true, unit = 2, world, style }) {
   const moving = useCanAnimate(animate)
   const u = artUnit(`scene/${time}-back`, unit)
   const w = SCENE_SIZE.w * u
   const left = Math.round(((width - w) / 2) / u) * u
   const copies = Math.max(0, Math.ceil(left / w))
-  const bob = useLoop(moving && globe, 5200)
-  const drift = useLoop(moving, 48000)
-  const twinkle = useLoop(moving && time !== 'day', 2800)
+  const { season = 'summer', weather = 'clear', items } = world || PLAIN
+  const grey = isGrey(weather)
+  const bob = useLoop(moving && (globe || !!items?.length), 5200)
+  const drift = useLoop(moving && !grey, 48000)
+  const twinkle = useLoop(moving && time !== 'day' && !grey, 2800)
   const shimmer = useLoop(moving, 2000)
   const cloud = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => n * u)
   const row = (content) => {
@@ -87,7 +55,12 @@ export default memo(function Scene({ time = 'night', width, height, globe = true
     <View style={[{ width, height, overflow: 'hidden' }, style]} pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
       <View style={{ position: 'absolute', left, top: -cut * u, width: w, height: SCENE_SIZE.h * u }}>
         {row(<Part name={`scene/${time}-back`} unit={unit} u={u} />)}
-        <Animated.View style={[st.layer, { opacity: steps(twinkle, [1, 0.35, 1, 0.7]) }]}>{row(<Part name={`scene/${time}-twinkle`} unit={unit} u={u} />)}</Animated.View>
+        {grey ? (
+          <View style={{ position: 'absolute', left: -left, top: 0, width, height: 130 * u, backgroundColor: VEIL[time][0], opacity: VEIL[time][1] }} />
+        ) : (
+          <Animated.View style={[st.layer, { opacity: steps(twinkle, [1, 0.35, 1, 0.7]) }]}>{row(<Part name={`scene/${time}-twinkle`} unit={unit} u={u} />)}</Animated.View>
+        )}
+        {weather === 'aurora' ? <Aurora unit={unit} u={u} row={row} moving={moving} /> : null}
         {globe ? (
           <Animated.View style={[st.layer, { transform: [{ translateY: steps(bob, [0, u, 2 * u, u]) }] }]}>
             <Part name="scene/globe" unit={unit} u={u} x={SCENE_SIZE.globeX} y={SCENE_SIZE.globeY} />
@@ -97,7 +70,10 @@ export default memo(function Scene({ time = 'night', width, height, globe = true
           <Part name={`scene/${time}-drift`} unit={unit} u={u} />
         </Animated.View>
         {row(<Part name={`scene/${time}-front`} unit={unit} u={u} />)}
+        {season !== 'summer' ? row(<WorldImage name={`world/${time}-${season}`} unit={unit} u={u} />) : null}
+        {items?.length ? <Things items={items} time={time} season={season} unit={unit} u={u} beat={bob} /> : null}
         <Animated.View style={[st.layer, { opacity: steps(shimmer, [1, 0.3]) }]}>{row(<Part name={`scene/${time}-shimmer`} unit={unit} u={u} />)}</Animated.View>
+        {weather !== 'clear' && weather !== 'aurora' ? <Weather kind={weather} season={season} time={time} unit={unit} u={u} x={-Math.max(0, Math.round(left / u))} w={Math.ceil(Math.max(w, width) / u)} h={SCENE_SIZE.h} moving={moving} /> : null}
         {bitter && !bigBitter ? <PixelBitter state={bitter} u={u} animate={animate} unit={unit} /> : null}
       </View>
       {bitter && bigBitter ? <Mascot state={bitter} size={128} style={{ position: 'absolute', left: Math.round((width - 64 * u) / 2 / u) * u, top: (186 - 64 - 17 - cut) * u - 26 * u }} /> : null}

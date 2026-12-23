@@ -6,6 +6,7 @@ import { getState, update, putRecord } from './store'
 import { emit } from './events'
 import { play } from './sounds'
 import { BADGES, applyAward, mergeXp, levelOf, progressOf, dayString } from './xp-core'
+import { unlockAt } from './world-core'
 
 export { BADGES, levelOf, progressOf, applyAward }
 
@@ -31,7 +32,9 @@ export function award(kind, n = 1) {
   if (kind === 'tabCleaned') emit('tabs.cleaned', { count: n })
   if (res.levelUp) play('levelup')
   if (res.levelUp || res.newBadges.length) {
-    const event = { levelUp: res.levelUp, level: levelOf(res.xp.total), newBadges: res.newBadges }
+    // unlocked: the thing this level adds to Bitter's world, e.g. { id: 'tent', name: 'Tent' }, or null.
+    const level = levelOf(res.xp.total)
+    const event = { levelUp: res.levelUp, level, newBadges: res.newBadges, unlocked: res.levelUp ? unlockAt(level) : null }
     for (const fn of listeners) fn(event)
   }
   return { levelUp: res.levelUp, newBadges: res.newBadges }
