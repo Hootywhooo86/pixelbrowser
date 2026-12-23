@@ -65,7 +65,7 @@ test('private tabs are private before anything else touches the WebView', () => 
   const view = read(MAIN + 'RNCWebView.java')
   assert.ok(view.indexOf('if (BitShieldsHook.nextIsPrivate) bitMakePrivate();') < view.indexOf('BitShieldsHook.created(this);'))
   for (const m of ['super.loadUrl(url)', 'super.loadUrl(url, headers)', 'super.postUrl(', 'super.loadDataWithBaseURL(baseUrl']) assert.ok(view.includes(`if (!bitRefuse()) ${m}`), m)
-  assert.match(read('newarch/com/reactnativecommunity/webview/RNCWebViewManager.java'), /nextIsPrivate = initialProps != null && initialProps\.getBoolean\("incognito", false\)/)
+  assert.match(read('newarch/com/reactnativecommunity/webview/RNCWebViewManager.java'), /nextIsPrivate = initialProps != null && initialProps\.hasKey\("incognito"\) && initialProps\.getBoolean\("incognito", false\)/)
   const impl = read(MAIN + 'RNCWebViewManagerImpl.kt')
   assert.match(impl, /view\.bitMakePrivate\(\)/)
   assert.ok(!impl.includes('removeAllCookies'), 'never wipes the shared cookies')

@@ -54,7 +54,7 @@ export default function ErrorPage({ kind = 'other', host = '', detail, onRetry, 
 }
 
 const st = StyleSheet.create({
-  wrap: { ...StyleSheet.absoluteFillObject, backgroundColor: C.bg },
+  wrap: { ...StyleSheet.absoluteFill, backgroundColor: C.bg },
   body: { paddingHorizontal: 28, paddingTop: 12, paddingBottom: 48, width: '100%', maxWidth: 520, alignSelf: 'center' },
   title: { ...px(32), color: C.ink, textAlign: 'center' },
   text: { ...sys(16, 24), color: C.inkSoft, textAlign: 'center', marginTop: 12 },

@@ -2167,5 +2167,5 @@ const st = StyleSheet.create({
   stripText: { flex: 1, color: C.ink, fontSize: 13, includeFontPadding: false },
   stripNew: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: C.edge },
   side: { width: 380, borderLeftWidth: 3, borderLeftColor: C.edge, backgroundColor: C.panel },
-  lock: { ...StyleSheet.absoluteFillObject, backgroundColor: C.purpleDark, alignItems: 'center', justifyContent: 'center', gap: 16 },
+  lock: { ...StyleSheet.absoluteFill, backgroundColor: C.purpleDark, alignItems: 'center', justifyContent: 'center', gap: 16 },
 })
