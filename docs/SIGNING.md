@@ -37,7 +37,12 @@ To turn a file into the base64 text a secret needs: `base64 -w0 file` (Linux), `
 
 3. Turn on **Play App Signing** when you create the app in Play Console (it's the default).
 
-**One-time effect:** APKs from earlier releases were signed with a different (test) key, so Android won't install the new one over the old one. Uninstall the old app once (your synced data comes back through sync), then install the new one. Updates after that install normally.
+**Before you add the secrets, make two backups of the key** (for example a password manager and a USB stick): the `.keystore` file, its password and the alias. Check that a backup opens: `keytool -list -keystore pixelbrowser-upload.keystore`. If every copy is lost, no update can ever be installed over the app again. Never put the file in this repository.
+
+**The first release with the new key** can't be installed over older ones, because those were signed with the public test key. There are two ways through it:
+
+- **Carry the key over (keeps everyone's data, not set up yet).** `apksigner rotate` makes a proof that the old key hands over to the new one, and Android 9 and newer then accept the update over the old app. The release workflow needs a step for it, and it has to be tried on the Android check first.
+- **Uninstall once.** This erases what's in the app, so make a backup in Settings first and restore it after installing.
 
 ## 2. Mac ($99/year)
 
