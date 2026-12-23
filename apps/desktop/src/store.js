@@ -188,7 +188,9 @@ function onLocalChange(fn) {
 
 /** Write a record this device changed. */
 function putRecord(collection, id, data, { deleted = false } = {}) {
-  records.data[collection][id] = { id, updatedAt: Date.now(), deviceId: settings.data.deviceId, deleted, data: deleted ? null : data }
+  // Always later than the version it replaces, or sync would skip the change.
+  const updatedAt = Math.max(Date.now(), (records.data[collection][id]?.updatedAt || 0) + 1)
+  records.data[collection][id] = { id, updatedAt, deviceId: settings.data.deviceId, deleted, data: deleted ? null : data }
   records.save()
   for (const fn of changeListeners) fn(collection)
 }
