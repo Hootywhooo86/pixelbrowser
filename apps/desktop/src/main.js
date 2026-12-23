@@ -33,6 +33,7 @@ const vault = require('./vault')
 const quests = require('./quests')
 const crashlog = require('./crashlog')
 const v05 = require('./v05')
+const deviceLink = require('./device-link')
 const { READERABLE_JS, EXTRACT_ARTICLE_JS, readerPage, fillBusinessJS, pipJS } = require('./page-tools')
 const { THEMES, themeCss, paletteFor } = require('./ui/themes')
 
@@ -498,7 +499,8 @@ class PixelWindow {
           { label: 'Translate this page', submenu: this.translateItems() },
           { label: 'Save page as PDF', click: () => this.savePdf() },
           { label: 'Print…', click: () => wc.print({}) },
-          { label: 'QR code for this page', click: () => showPageQr(this, tab) }
+          { label: 'QR code for this page', click: () => showPageQr(this, tab) },
+          ...deviceLink.menuItems(this, tab)
         )
       }
       items.push(...v05.contextItems(this, tab, params))
@@ -690,6 +692,8 @@ class PixelWindow {
       { label: 'Close other tabs', enabled: others.length > 0, click: () => others.forEach((t) => this.closeTab(t.id)) },
       { type: 'separator' },
       { label: 'Reopen closed tab', accelerator: 'CmdOrCtrl+Shift+T', enabled: this.closed.length > 0, click: () => this.reopenClosed() },
+      { type: 'separator' },
+      ...deviceLink.menuItems(this, tab),
       ...v05.tabMenuItems(this, tab),
     ]).popup({ window: this.win })
   }
@@ -1032,7 +1036,7 @@ function publishTabs() {
       for (const t of pw.tabs) {
         const wc = t.view.webContents
         const url = realUrl(t)
-        if (/^https?:/.test(url)) tabs.push({ title: t.reader ? t.reader.title : t.pendingUrl ? t.pendingTitle : wc.getTitle(), url, space: t.space, pinned: !!t.pinned })
+        if (/^https?:/.test(url)) tabs.push({ at: t.lastActive || 0, title: t.reader ? t.reader.title : t.pendingUrl ? t.pendingTitle : wc.getTitle(), url, space: t.space, pinned: !!t.pinned })
       }
     }
     store.putRecord('tabs', store.settings.data.deviceId, { deviceName: store.settings.data.deviceName, tabs: tabs.slice(0, 100) })
@@ -1206,6 +1210,15 @@ function uniqueDownloadPath(name) {
     if (!fs.existsSync(p)) return p
   }
   return path.join(dir, `${Date.now()}-${clean}`)
+}
+
+/** A file another of your devices sent, after you pressed SAVE. Only written to the downloads folder; nothing opens. */
+function saveReceivedFile(name, data, pw) {
+  const savePath = uniqueDownloadPath(name)
+  fs.writeFileSync(savePath, data, { flag: 'wx' })
+  const d = { id: nextDownloadId++, name: path.basename(savePath), path: savePath, state: 'completed', received: data.length, total: data.length, mime: /\.pdf$/i.test(name) ? 'application/pdf' : 'application/octet-stream' }
+  downloads.set(d.id, d)
+  pw?.send('download', { ...d })
 }
 
 function windowOfContents(wc) {
@@ -1639,6 +1652,9 @@ function appMenu(pw) {
     { label: 'Save page as PDF', accelerator: 'CmdOrCtrl+Shift+S', enabled: !!tab, click: () => pw.savePdf() },
     { label: 'Print…', accelerator: 'CmdOrCtrl+P', enabled: !!tab, click: () => tab?.view.webContents.print({}) },
     { label: 'QR code for this page', enabled: web, click: () => showPageQr(pw, tab) },
+    ...deviceLink.menuItems(pw, tab),
+    ...deviceLink.appMenuItems(pw),
+    { label: 'Devices', click: () => openLibrary('devices') },
     { type: 'separator' },
     { label: 'Passwords…', click: () => openSettings('passwords') },
     { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => openSettings() },
@@ -2397,11 +2413,16 @@ ipcMain.handle('memory:remove', (_e, text) => {
   store.memory.remove(text)
   return publicState()
 })
-ipcMain.handle('sync:create', (_e, server) => syncHost.create(server))
-ipcMain.handle('sync:join', (_e, { server, code }) => syncHost.join(server, code))
+// Joining a chain also says hello to its other devices (Send to device).
+const thenLink = (p) => p.then((r) => (deviceLink.check(), r))
+ipcMain.handle('sync:create', (_e, server) => thenLink(syncHost.create(server)))
+ipcMain.handle('sync:join', (_e, { server, code }) => thenLink(syncHost.join(server, code)))
 ipcMain.handle('sync:show-code', () => syncHost.showCode())
 ipcMain.handle('sync:now', () => syncHost.syncNow())
-ipcMain.handle('sync:leave', (_e, opts) => syncHost.leave(opts))
+ipcMain.handle('sync:leave', async (_e, opts) => {
+  await deviceLink.leave()
+  return syncHost.leave(opts)
+})
 ipcMain.handle('sync:set-options', (_e, { syncKeys, deviceName } = {}) => {
   if (syncKeys !== undefined) store.settings.data.sync.syncKeys = !!syncKeys
   if (deviceName) store.settings.data.deviceName = String(deviceName).slice(0, 40)
@@ -2492,13 +2513,17 @@ v05.init({
   panic: (win) => panic(win), EXTRACT_ARTICLE_JS, readerPage, paletteFor,
 })
 
+// Send to device. Its commands go through the same local-pages-only IPC as v05's.
+Object.assign(v05.COMMANDS, deviceLink.COMMANDS)
+deviceLink.init({ windows, realUrl, openWindow, openSettings, notifyLibrary, saveReceivedFile, kidsOn: v05.kidsOn })
+
 // Hooks for the end-to-end test only.
 if (process.env.PIXEL_E2E) {
   globalThis.__bitTest = {
     runPanic, shields, xp, setTheme, windows, history: store.history, records: store.records, downloads,
     bookmarks, vault, quests, store, openLibrary, toggleBookmark, appMenu, isNtp, NTP_URL, realUrl,
     sitePermission, setSitePermission, lastAutoPrint: () => lastAutoPrint, crashlog,
-    v05, openWindow, tools: require('./tools'),
+    v05, deviceLink, openWindow, tools: require('./tools'),
   }
 }
 

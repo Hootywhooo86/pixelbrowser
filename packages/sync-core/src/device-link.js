@@ -139,6 +139,9 @@ export function linkState(saved) {
   }
 }
 
+/** What may be written to storage: a private tab that hasn't gone out yet only exists in memory. */
+export const savable = (state) => ({ ...state, sent: state.sent.filter((x) => !(x.private && x.url)) })
+
 /** Devices you can send to, most recently seen first. Only apps that can receive are here. */
 export function linkDevices(state, { me, now = Date.now() }) {
   return Object.entries(state.devices || {})

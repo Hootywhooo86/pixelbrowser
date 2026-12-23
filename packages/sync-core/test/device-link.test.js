@@ -8,7 +8,7 @@ import { createSyncServer } from '../../sync-server/src/server.js'
 import { SyncClient, createSyncCode, syncOnce, COLLECTIONS } from '../src/index.js'
 import {
   LINK, linkState, linkRound, linkDevices, linkInbox, sendTab, sendFile, cancelSent, answerItem, fetchFile, unlink,
-  linkUrl, safeFileName, isRunnable, checkFile, pickUpTabs, restoreScrollJS,
+  linkUrl, safeFileName, isRunnable, checkFile, pickUpTabs, savable, restoreScrollJS,
 } from '../src/device-link.js'
 
 async function withServer(fn) {
@@ -189,6 +189,7 @@ test('a private tab leaves no address behind on the sender', () =>
   withServer(async (server) => {
     const { phone, pc } = await pair(server)
     phone.tab('pc', 'https://secret.test/', { title: 'Secret', fromPrivate: true })
+    assert.ok(!JSON.stringify(savable(phone.state)).includes('secret.test'), 'not written down while waiting either')
     await phone.round()
     assert.ok(!JSON.stringify(phone.state).includes('secret.test') && !JSON.stringify(phone.state).includes('Secret'))
     const [item] = await pc.round()

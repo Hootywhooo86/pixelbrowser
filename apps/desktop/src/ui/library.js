@@ -20,12 +20,12 @@ const letterOf = (title, url) => {
   return (title || host || '?').trim().charAt(0).toUpperCase()
 }
 
-const SECTIONS = ['bookmarks', 'history', 'packages', 'notes', 'reading', 'watchers']
+const SECTIONS = ['bookmarks', 'history', 'packages', 'notes', 'reading', 'watchers', 'devices']
 function show(sec) {
   section = SECTIONS.includes(sec) ? sec : 'bookmarks'
   for (const id of SECTIONS) $(id).hidden = section !== id
   for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('on', a.dataset.sec === section)
-  $('find').placeholder = { history: 'Search history', packages: 'Search packages', notes: 'Search notes', reading: 'Search reading list', watchers: 'Search watched pages' }[section] || 'Search bookmarks'
+  $('find').placeholder = { history: 'Search history', packages: 'Search packages', notes: 'Search notes', reading: 'Search reading list', watchers: 'Search watched pages', devices: 'Search devices and tabs' }[section] || 'Search bookmarks'
   render()
 }
 
@@ -279,6 +279,55 @@ async function renderWatchers() {
   }))
 }
 
+// ---------- devices (send to device, pick up where you left off) ----------
+
+const none = (text) => make('li', { className: 'muted', textContent: text })
+const sizeText = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
+
+async function renderDevices(from) {
+  const d = from || (await v05('link-overview'))
+  const run = async (...args) => {
+    try {
+      const next = await v05(...args)
+      $('dev-msg').textContent = next.message || ''
+      renderDevices(next)
+    } catch (err) {
+      $('dev-msg').textContent = String(err.message).replace(/^Error invoking.*?Error: /, '')
+      renderDevices()
+    }
+  }
+  const picked = $('dev-to').value
+  $('dev-to').replaceChildren(...d.devices.map((x) => make('option', { value: x.id, textContent: x.name, selected: x.id === picked })))
+  $('dev-send').hidden = !d.enabled || !d.devices.length
+  $('dev-none').hidden = d.enabled && !!d.devices.length
+  $('dev-none').textContent = d.enabled ? 'No other devices yet. Open an up-to-date Bit Browser on your phone or other computer, signed in to the same sync.' : 'Turn on sync in Settings, then join it from your phone.'
+  if (d.error) $('dev-msg').textContent = `Can't reach the sync server: ${d.error}`
+  $('dev-send').onsubmit = (e) => (e.preventDefault(), run('link-send-file', $('dev-to').value))
+  $('dev-check').onclick = () => run('link-check')
+
+  const waiting = d.waiting.filter((x) => matches(x.title, x.url, x.name, x.fromName))
+  $('dev-waiting').replaceChildren(...(waiting.length ? waiting.map((x) => {
+    const file = x.kind === 'file'
+    const yes = make('button', { className: 'px hot', textContent: file ? 'SAVE' : 'OPEN', onclick: () => ((yes.disabled = true), run('link-answer', x.id, file ? 'save' : 'open')) })
+    const no = make('button', { className: 'px', textContent: 'DISMISS', onclick: () => run('link-answer', x.id, 'dismiss') })
+    return make('li', { className: 'item' }, make('span', { className: 'letter', textContent: file ? 'F' : 'T' }),
+      make('div', { className: 'text' }, make('span', { className: 't', textContent: file ? x.name : x.title }), make('span', { className: 'u', textContent: `From ${x.fromName}  ·  ${ago(x.createdAt)}  ·  ${file ? sizeText(x.size) : x.url}${x.private ? '  ·  opens in a private window' : ''}` })),
+      make('div', { className: 'acts' }, yes, no))
+  }) : [none('Nothing waiting.')]))
+
+  const pick = d.pickUp.flatMap((dev) => dev.tabs.filter((t) => matches(t.title, t.url, dev.deviceName)).map((t) => {
+    const a = make('a', { className: 't', textContent: t.title, href: '#' })
+    a.onclick = (e) => (e.preventDefault(), api.open(t.url, true))
+    return make('li', { className: 'item' }, make('span', { className: 'letter', textContent: letterOf(dev.deviceName, '') }), make('div', { className: 'text' }, a, make('span', { className: 'u', textContent: `${dev.deviceName}  ·  ${ago(dev.updatedAt)}  ·  ${t.url}` })), make('span'))
+  }))
+  $('dev-pickup').replaceChildren(...(pick.length ? pick : [none('No recent tabs from your other devices.')]))
+
+  const sent = d.sent.filter((x) => matches(x.title, x.toName))
+  $('dev-sent').replaceChildren(...(sent.length ? sent.map((x) => make('li', { className: 'item' }, make('span', { className: 'letter', textContent: x.kind === 'file' ? 'F' : 'T' }),
+    make('div', { className: 'text' }, make('span', { className: 't', textContent: x.title }), make('span', { className: 'u', textContent: `To ${x.toName}  ·  ${ago(x.createdAt)}  ·  ${x.text}` })),
+    make('div', { className: 'acts' }, ...(x.canCancel ? [make('button', { className: 'px', textContent: 'CANCEL', onclick: () => run('link-cancel', x.id) })] : [])))) : [none('Nothing sent yet.')]))
+}
+
 // ---------- wiring ----------
 
 async function refresh() {
@@ -286,7 +335,7 @@ async function refresh() {
   render()
 }
 function render() {
-  const fn = { history: renderHistory, packages: renderPackages, notes: renderNotes, reading: renderReading, watchers: renderWatchers }[section]
+  const fn = { history: renderHistory, packages: renderPackages, notes: renderNotes, reading: renderReading, watchers: renderWatchers, devices: renderDevices }[section]
   if (fn) fn()
   else renderBookmarks()
 }

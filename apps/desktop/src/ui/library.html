@@ -15,7 +15,7 @@
     <input id="find" type="search" placeholder="Search" aria-label="Search" spellcheck="false">
   </header>
   <nav id="nav" aria-label="Library sections">
-    <a href="#bookmarks" data-sec="bookmarks">BOOKMARKS</a><a href="#history" data-sec="history">HISTORY</a><a href="#packages" data-sec="packages">PACKAGES</a><a href="#notes" data-sec="notes">NOTES</a><a href="#reading" data-sec="reading">READ LATER</a><a href="#watchers" data-sec="watchers">WATCHING</a>
+    <a href="#bookmarks" data-sec="bookmarks">BOOKMARKS</a><a href="#history" data-sec="history">HISTORY</a><a href="#packages" data-sec="packages">PACKAGES</a><a href="#notes" data-sec="notes">NOTES</a><a href="#reading" data-sec="reading">READ LATER</a><a href="#watchers" data-sec="watchers">WATCHING</a><a href="#devices" data-sec="devices">DEVICES</a>
   </nav>
   <main class="view">
     <section id="bookmarks">
@@ -62,6 +62,17 @@
     <section id="watchers" hidden>
       <p class="muted">Pages Bitter keeps an eye on. Bit Browser checks them while it's open (every 30 minutes) and sends a notification when a page changes or a price drops. Add one from Menu → Watch this page / Track the price.</p>
       <ul id="watch-list" class="list"></ul>
+    </section>
+    <section id="devices" hidden>
+      <p class="muted">Send a tab from its right-click menu, or a file below. Everything is encrypted on your devices, and nothing opens or saves until you say so.</p>
+      <form id="dev-send" class="row wrap"><select id="dev-to" aria-label="Device"></select><button class="px hot">SEND A FILE</button><button type="button" id="dev-check" class="px">CHECK NOW</button><span id="dev-msg" class="muted" role="status"></span></form>
+      <p id="dev-none" class="muted" hidden></p>
+      <h2>WAITING FOR YOU</h2>
+      <ul id="dev-waiting" class="list"></ul>
+      <h2>PICK UP WHERE YOU LEFT OFF</h2>
+      <ul id="dev-pickup" class="list"></ul>
+      <h2>SENT FROM HERE</h2>
+      <ul id="dev-sent" class="list"></ul>
     </section>
   </main>
   <script src="library.js"></script>
