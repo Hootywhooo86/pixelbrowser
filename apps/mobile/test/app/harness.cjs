@@ -38,7 +38,9 @@ const RN = new Proxy(
     useWindowDimensions: () => ({ width: 390, height: 800, fontScale: 1, scale: 2.625 }),
     useColorScheme: () => 'dark',
     AppState: { currentState: 'active', addEventListener: (_e, f) => ((S.appState = f), off) },
-    Linking: { getInitialURL: async () => null, addEventListener: () => off, openURL: async (u) => void S.native.push(['open', u]) },
+    Linking: { getInitialURL: async () => null, addEventListener: (_e, f) => ((S.link = f), off), openURL: async (u) => void S.native.push(['open', u]) },
+    Share: { share: async (x) => void S.native.push(['share', x.message]) },
+    PermissionsAndroid: { request: async () => 'denied' },
     Alert: { alert: (...a) => S.alerts.push(a) },
     ToastAndroid: { show: (m) => S.native.push(['toast', m]), SHORT: 0, LONG: 1 },
     PanResponder: { create: () => ({ panHandlers: {} }) },
@@ -68,6 +70,11 @@ const BitShields = {
   blockedOn: () => 0,
   takeTotals: () => [0, 0],
   setEnabled() {},
+  darkSitesSupported: () => true,
+  isWidgetKey: (k) => k === 'widget-secret',
+  forgetTab: (k) => S.native.push(['forgetTab', k]),
+  keepTabs: (ks) => S.native.push(['keepTabs', ks]),
+  clearTabs: async () => (S.native.push(['clearTabs']), true),
   setSiteOff() {},
   load: async () => ({}),
   cookieFor: () => '',
@@ -142,12 +149,13 @@ const stubs = {
   },
   'expo-secure-store': { getItemAsync: async (k) => secrets[k] ?? null, setItemAsync: async (k, v) => void (secrets[k] = v), deleteItemAsync: async (k) => void delete secrets[k] },
   'react-native-safe-area-context': { SafeAreaProvider: (p) => p.children, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+  'expo-clipboard': { setStringAsync: async (t) => void S.native.push(['copy', t]) },
   'expo-status-bar': { StatusBar: () => null },
   'expo-constants': { __esModule: true, default: { expoConfig: { version: '0', extra: {} } } },
   'expo-file-system/legacy': {
     documentDirectory: 'file:///d/', cacheDirectory: 'file:///c/', EncodingType: { Base64: 'base64', UTF8: 'utf8' },
     makeDirectoryAsync: async () => {}, getInfoAsync: async () => ({ exists: false }), readAsStringAsync: async () => { throw new Error('no file') }, writeAsStringAsync: async () => {}, deleteAsync: async () => {}, moveAsync: async () => {}, copyAsync: async () => {}, readDirectoryAsync: async () => [],
-    createDownloadResumable: () => ({ downloadAsync: async () => ({ status: 200, uri: 'file:///d/f', headers: {} }) }),
+    createDownloadResumable: (url, path, o) => (S.native.push(['fetch', url, path, o.headers]), { downloadAsync: async () => ({ status: 200, uri: 'file:///d/f', headers: {} }) }),
   },
 }
 global.fetch = async () => { throw new Error('offline') }
@@ -192,7 +200,8 @@ const field = () => r.root.findAll((n) => n.props.accessibilityLabel === 'Addres
     await act(async () => { box().props.onChangeText(text) })
     await act(async () => { box().props.onSubmitEditing({ nativeEvent: { text } }) })
   }
-  const view = () => S.webviews[S.webviews.length - 1]
+  // The page on screen (hidden tabs have one too).
+  const view = () => S.webviews.findLast((w) => w.props.containerStyle?.display !== 'none') || S.webviews[S.webviews.length - 1]
   const ev = (url, x = {}) => ({ nativeEvent: { url, title: `T ${url}`, loading: false, canGoBack: true, canGoForward: false, ...x } })
   const api = {
     S, store, flush, act, view, ev, root: r.root,

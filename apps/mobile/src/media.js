@@ -3,14 +3,14 @@
 //
 // Page scripts post these messages to the app:
 //   { __bitMedia: { playing, title, site, video, w, h } }   media started/stopped
-//   { __bitImage: { src, alt } }                             long-press on an image
+//   { __bitLongPress: { image, text } }                     long-press on an image (iPhone)
 //   { __bitSleepEnded: true }                                "end of video" timer fired
 
 import { Platform } from 'react-native'
 import { requireOptionalNativeModule } from 'expo'
 import { getState } from './store'
 import { getSite, setSite } from './site-settings'
-import { startDownload, guessFilename } from './downloads'
+import { startDownload, guessFilename, receiveChunk } from './downloads'
 
 const native = Platform.OS === 'android' ? requireOptionalNativeModule('BitShields') : null
 
@@ -263,12 +263,13 @@ export const MEDIA_LIST_JS = `(function(){
   return { videos: videos.slice(0, 30), images: images.slice(0, 60) };
 })()`
 
-// Long-press (or right-click) an image: ask the app to offer "Save image".
+// iPhone only: Android tells the app about long-presses itself (BitLongPress),
+// and iOS has its own menu for links, but nothing for saving an image.
 export const LONG_PRESS_IMAGE_JS = `(function(){
   if (window.__bitImgHook) return; window.__bitImgHook = true;
   var t = null, sx = 0, sy = 0;
-  function img(el){ while (el && el !== document) { if (el.tagName === 'IMG') return el; el = el.parentNode } return null }
-  function send(i){ var s = i.currentSrc || i.src; if (!s || /^data:/.test(s) && s.length > 200000) return; window.ReactNativeWebView.postMessage(JSON.stringify({ __bitImage: { src: s, alt: (i.alt || '').slice(0, 80) } })) }
+  function img(el){ while (el && el !== document) { if (el.tagName === 'IMG') return el; if (el.tagName === 'A') return null; el = el.parentNode } return null }
+  function send(i){ if (i.closest('a[href]')) return; var s = i.currentSrc || i.src; if (!s || s.length > 200000) return; window.ReactNativeWebView.postMessage(JSON.stringify({ __bitLongPress: { image: s, text: (i.alt || '').slice(0, 80) } })) }
   document.addEventListener('touchstart', function(e){
     var i = img(e.target); if (!i || e.touches.length > 1) return;
     sx = e.touches[0].clientX; sy = e.touches[0].clientY;
@@ -276,19 +277,23 @@ export const LONG_PRESS_IMAGE_JS = `(function(){
   }, { capture: true, passive: true });
   document.addEventListener('touchmove', function(e){ if (t && (Math.abs(e.touches[0].clientX - sx) > 10 || Math.abs(e.touches[0].clientY - sy) > 10)) { clearTimeout(t); t = null } }, { capture: true, passive: true });
   ['touchend', 'touchcancel', 'scroll'].forEach(function(n){ document.addEventListener(n, function(){ clearTimeout(t); t = null }, { capture: true, passive: true }) });
-  document.addEventListener('contextmenu', function(e){ var i = img(e.target); if (i) { e.preventDefault(); send(i) } }, true);
 })();`
 
 /** All media page scripts, for injectedJavaScript (background play only when on). */
-export const mediaPageJS = () => `${backgroundPlayOn() ? BACKGROUND_PLAY_JS : ''}\n${MEDIA_STATE_JS}\n${LONG_PRESS_IMAGE_JS}`
+export const mediaPageJS = () => `${backgroundPlayOn() ? BACKGROUND_PLAY_JS : ''}\n${MEDIA_STATE_JS}\n${Platform.OS === 'ios' ? LONG_PRESS_IMAGE_JS : ''}`
 
 /**
- * Save a video/audio file or image found on the page.
- * Returns the download item, or { status: 'failed', error } when not allowed.
+ * Save a video/audio file or image found on the page. { private: true } for a
+ * private tab. Returns the download item, or { status: 'failed', error } when not allowed.
  */
-export function saveMedia(item, pageUrl) {
+export function saveMedia(item, pageUrl, { private: isPrivate = false } = {}) {
+  // An image written into the page itself: the file is right there.
+  const built = /^data:image\/(png|jpe?g|gif|webp|avif|bmp);base64,([A-Za-z0-9+/=]+)$/i.exec(item.src || '')
+  if (built) {
+    const type = built[1].toLowerCase()
+    return receiveChunk({ __bitFile: { id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name: `image.${type === 'jpeg' ? 'jpg' : type}`, mime: `image/${type}`, index: 0, total: 1, chunk: built[2] } }, { private: isPrivate }).then((d) => d || { status: 'failed', error: "This image can't be saved." })
+  }
   const why = cantSave(item.src, pageUrl)
   if (why) return Promise.resolve({ status: 'failed', error: why })
-  if (/^data:image\//.test(item.src)) return Promise.resolve({ status: 'failed', error: 'This image is built into the page; take a screenshot instead.' })
-  return startDownload({ url: item.src, filename: guessFilename(item.src), referer: pageUrl })
+  return startDownload({ url: item.src, filename: guessFilename(item.src), referer: pageUrl, private: isPrivate })
 }

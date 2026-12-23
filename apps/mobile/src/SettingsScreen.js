@@ -21,6 +21,8 @@ import PixelFrame, { U } from './pixel/PixelFrame'
 import { VoiceButton } from './voice'
 import PixelIcon from './PixelIcon'
 import { C, setTheme, px, sys } from './theme'
+import { DARK_CHOICES, darkSitesSupported } from './dark-sites'
+import { phoneFolderSupported } from './phone-downloads'
 import { THEMES, SWATCHES, themeColors } from './themes'
 import { BADGES, progressOf } from './xp'
 import DataDashboard from './DataDashboard'
@@ -1118,6 +1120,18 @@ function AppearancePage() {
       <PButton hot label="Use my theme" style={{ alignSelf: 'flex-start', marginTop: 10 }} onPress={() => apply({ id: 'custom', custom })} />
       {!!msg && <Text style={[st.muted, { marginTop: 6 }]}>{msg}</Text>}
 
+      <PHeader>Dark websites</PHeader>
+      {darkSitesSupported() ? (
+        <View style={{ gap: 8 }}>
+          {DARK_CHOICES.map(([id, title, note]) => (
+            <Choice key={id} on={(s.darkSites || 'off') === id} title={title} note={note} onPress={() => update((x) => (x.darkSites = id))} />
+          ))}
+          <Text style={st.muted}>If a site looks wrong, turn it off just there: Menu, This site.</Text>
+        </View>
+      ) : (
+        <Text style={st.muted}>{Platform.OS === 'android' ? 'This needs Android 10 or later and an up-to-date Android System WebView. Sites with their own dark version still use it when your phone is in dark mode.' : 'Not on iPhone yet. Sites with their own dark version use it when your phone is in dark mode.'}</Text>
+      )}
+
       <PHeader>Tab cards</PHeader>
       <View style={st.row}>
         {[
@@ -1271,6 +1285,7 @@ function SitesPage() {
 
 function DownloadSettings() {
   const autoPrint = useStore((s) => !!s.autoPrintLabels)
+  const phoneDownloads = useStore((s) => s.phoneDownloads !== false)
   const [folder, setFolder] = useState(null)
   useEffect(() => {
     Promise.resolve(getDownloadFolder()).then(setFolder).catch(() => {})
@@ -1280,6 +1295,7 @@ function DownloadSettings() {
       <Toggle value={autoPrint} onChange={(v) => update((s) => (s.autoPrintLabels = v))} label="Print labels right away" note="PDF labels and invoices open the print screen as soon as they download." />
       {Platform.OS === 'android' && (
         <>
+          {phoneFolderSupported() && <Toggle value={phoneDownloads} onChange={(v) => update((s) => (s.phoneDownloads = v))} label="Show in the phone's Downloads" note={folder ? 'Your own folder below is used instead.' : 'Finished downloads also go to your phone\'s Downloads folder. Private tabs and app files (APK) never do.'} />}
           <Text style={st.label}>Save a copy to a folder</Text>
           <Text style={st.muted}>{folder?.name ? `Every download is also saved to: ${folder.name}` : 'Pick a folder, like Downloads, and every download also lands there.'}</Text>
           <View style={st.row}>

@@ -173,6 +173,196 @@ test('unrelated changes do not redraw the browser', async () => {
   assert.ok(S.render - before <= 1, `redrew ${S.render - before} times`)
 })
 
+// ---------- long-press ----------
+
+const tabId = (w) => w.props.nativeID.split(':')[1]
+const hold = (more, w = app.view()) => app.event('onLongPress', { tab: tabId(w), private: false, page: A, link: '', text: '', image: '', ...more })
+const natives = (name) => S.native.filter((x) => x[0] === name)
+
+test('long-press on a link: every choice does what it says', async () => {
+  const link = 'https://c.example/page?a=1'
+  await hold({ link, text: 'Read\u202e more' })
+  assert.ok(app.text().includes(link) && app.text().includes('Read  more') || app.text().includes('Read more'))
+  assert.ok(!app.has('Save image'))
+  await app.press('Copy link')
+  await hold({ link, text: 'Read more' })
+  await app.press('Copy link text')
+  assert.deepEqual(natives('copy'), [['copy', link], ['copy', 'Read more']])
+  await hold({ link })
+  assert.ok(!app.has('Copy link text'), 'no words to copy')
+  await app.press('Share link')
+  assert.deepEqual(natives('share'), [['share', link]])
+  assert.deepEqual(S.sources, [], 'nothing opened by itself')
+
+  const from = app.view()
+  await hold({ link })
+  await app.press('Open in background tab')
+  assert.equal(last(), link)
+  assert.equal(app.view(), from, 'still on the first tab')
+  await hold({ link })
+  await app.press('Open in new tab')
+  assert.equal(S.sources.length, 2)
+  await app.load(link, { canGoBack: false })
+  assert.equal(await app.back(), true)
+})
+
+test('links that are not web pages can only be copied or shared', async () => {
+  for (const link of ['javascript:alert(1)', 'file:///data/data/x', 'content://x/y', 'intent:#Intent;end']) {
+    await hold({ link })
+    for (const label of ['Open in new tab', 'Open in background tab', 'Open in private tab', 'Download link']) assert.ok(!app.has(label), `${link} ${label}`)
+    await app.press('Copy link')
+  }
+  assert.deepEqual(S.sources, [])
+  await hold({ image: 'file:///etc/hosts' })
+  for (const label of ['Open image', 'Search with Google Lens']) assert.ok(!app.has(label), label)
+  await app.press('Close')
+})
+
+test('a long-press from a tab you are not on, or from a page message, shows nothing', async () => {
+  await app.event('onLongPress', { tab: '999999', link: B, image: '', text: '', page: A })
+  await app.post({ __bitLongPress: { image: 'https://a.example/x.png' } })
+  await app.post({ __bitImage: { src: 'https://a.example/x.png' } })
+  assert.ok(!app.has('Copy link') && !app.has('Save image'))
+  assert.equal(S.alerts.length, 0)
+})
+
+test('images: open, save, copy, and search only when asked', async () => {
+  const image = 'https://img.example/cat.png?x=1&y=2'
+  await hold({ image, link: B })
+  assert.ok(app.has('Open in new tab') && app.has('Save image'))
+  assert.deepEqual(S.sources, [])
+  await app.press('Save image')
+  await app.flush(50)
+  assert.equal(natives('fetch')[0][1], image)
+  assert.ok(!/private/.test(natives('fetch')[0][2]))
+  await hold({ image })
+  await app.press('Copy image address')
+  assert.deepEqual(natives('copy'), [['copy', image]])
+  await hold({ image })
+  await app.press('Search with Google Lens')
+  assert.equal(last(), `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(image)}`)
+  await app.back()
+})
+
+test('private tabs: what you open, save and search stays private, and leaves no trace of the tab', async () => {
+  await hold({ link: B })
+  await app.press('Open in private tab')
+  const first = app.view()
+  assert.equal(first.props.incognito, true)
+  assert.match(first.props.nativeID, /^bit-tab:\d+:$/, 'no key, so nothing is saved')
+  await app.load(B, { canGoBack: false })
+  const inPrivate = (more) => hold({ ...more, private: true, page: B })
+  await inPrivate({ link: A, image: 'https://img.example/p.png' })
+  assert.ok(!app.has('Open in private tab'))
+  await app.press('Save image')
+  await app.flush(50)
+  assert.match(natives('fetch')[0][2], /private-downloads/)
+  for (const label of ['Open in new private tab', 'Open image', 'Search with Google Lens']) {
+    await inPrivate({ link: A, image: 'https://img.example/p.png' })
+    await app.press(label)
+    assert.equal(app.view().props.incognito, true, label)
+    await app.load(last(), { canGoBack: false })
+    await app.back() // closes it, back to the private tab
+  }
+  await inPrivate({ link: A })
+  await app.press('Download link')
+  await app.flush(50)
+  assert.match(natives('fetch').at(-1)[2], /private-downloads/)
+  await app.back()
+  assert.equal(app.view().props.incognito, false)
+})
+
+// ---------- tabs keep their place ----------
+
+const keyOf = (w) => w.props.nativeID.split(':')[2]
+
+test('a tab keeps its key through a crash, and in what is saved for next time', async () => {
+  const w = app.view()
+  assert.match(keyOf(w), /^[a-z0-9]{32}$/)
+  await app.act(async () => { w.props.onRenderProcessGone({ nativeEvent: { didCrash: true } }) })
+  await app.flush()
+  assert.notEqual(app.view(), w)
+  assert.equal(keyOf(app.view()), keyOf(w))
+  assert.equal(app.view().props.source.uri, A)
+  await app.load(A)
+  await app.flush(900)
+  assert.ok(app.store.getState().savedTabs.some((t) => t.key === keyOf(w) && t.url === A))
+})
+
+test('closing a tab forgets its saved history; so does starting over on the home page', async () => {
+  await hold({ link: B })
+  await app.press('Open in new tab')
+  const key = keyOf(app.view())
+  await app.load(B, { canGoBack: false })
+  await app.back()
+  assert.deepEqual(natives('forgetTab'), [['forgetTab', key]])
+})
+
+test('clearing history empties the saved tabs and the Back button', async () => {
+  const { clearHistorySince } = require('../../src/HistoryScreen.js')
+  await app.act(async () => clearHistorySince(0))
+  await app.flush()
+  assert.equal(natives('clearTabs').length, 1)
+  assert.equal(await app.back(), true)
+  assert.ok(!S.commands.includes('goBack'), 'nothing to go back to inside the page')
+})
+
+test('panic deletes the saved tabs too', async () => {
+  await app.press('Menu')
+  await app.press('Panic')
+  await app.act(async () => { S.alerts.at(-1)[2].find((b) => b.text === '1 hour').onPress() })
+  await app.flush()
+  assert.equal(natives('clearTabs').length, 1)
+})
+
+// ---------- links from the widget and notifications ----------
+
+test('widget buttons open a search box, voice search and a private tab', async () => {
+  await app.act(async () => { S.link({ url: 'pixelbrowser://search' }) })
+  await app.flush(400)
+  assert.ok(app.root.findAll((n) => n.props.accessibilityLabel === 'Address and search bar').length)
+  await app.act(async () => { S.link({ url: 'pixelbrowser://voice?key=widget-secret' }) })
+  await app.flush()
+  await app.act(async () => { S.link({ url: 'pixelbrowser://private' }) })
+  await app.flush()
+  const { readAppLink } = require('../../src/app-links.js')
+  assert.deepEqual(readAppLink('pixelbrowser://voice?key=widget-secret'), { action: 'voice' })
+  assert.deepEqual(readAppLink('pixelbrowser://voice?key=guess'), { action: 'search' }, 'nobody else turns on the microphone')
+  assert.deepEqual(readAppLink('pixelbrowser://voice'), { action: 'search' })
+})
+
+test('anything else another app sends to pixelbrowser:// is ignored', async () => {
+  const { readAppLink } = require('../../src/app-links.js')
+  for (const url of ['pixelbrowser://panic', 'pixelbrowser://settings', 'pixelbrowser://search?q=x', 'pixelbrowser://download/../x', 'pixelbrowser://download/', 'pixelbrowser://private/x', 'javascript:1', 'https://pixelbrowser/search', '']) assert.equal(readAppLink(url), null, url)
+  const before = S.sources.length
+  await app.act(async () => { S.link({ url: 'pixelbrowser://panic' }) })
+  await app.act(async () => { S.link({ url: 'pixelbrowser://download/nothing-here' }) })
+  await app.flush()
+  assert.equal(S.alerts.length, 0)
+  assert.equal(S.sources.length, before)
+})
+
+// ---------- dark websites ----------
+
+test('dark websites: off, on, follow theme, and off for one site', async () => {
+  const set = (v) => app.act(async () => { app.store.update((s) => { s.darkSites = v }) })
+  const { setSite } = require('../../src/site-settings.js')
+  const look = () => [app.view().props.forceDarkOn, app.view().props.style.backgroundColor]
+  assert.deepEqual(look(), [false, '#fff'])
+  await set('on')
+  assert.deepEqual(look(), [true, '#121212'], 'no white behind a dark page')
+  await app.act(async () => setSite(A, { noDark: true }))
+  assert.deepEqual(look(), [false, '#fff'])
+  await app.load(B)
+  assert.deepEqual(look(), [true, '#121212'])
+  await app.act(async () => setSite(A, { noDark: false }))
+  await set('theme')
+  assert.equal(look()[0], true, 'the default theme is dark')
+  await set('off')
+  assert.deepEqual(look(), [false, '#fff'])
+  assert.deepEqual(S.commands, [], 'pages change without reloading')
+})
+
 test('every Settings row that has its own screen opens it', async () => {
   const React = require('react')
   const TR = require('react-test-renderer')

@@ -120,3 +120,73 @@ test('a damaged or unreadable list isn\'t lost', async () => {
   await app.downloads.startDownload({ url: 'https://a.example/x.pdf' })
   assert.equal(phone.rows.get(KEY), '[]')
 })
+
+// ---------- the phone's Downloads folder and notifications ----------
+
+async function withPhone(more = {}) {
+  const b = await boot()
+  const calls = []
+  Object.assign(native.modules.BitShields, {
+    publishDownload: async (...a) => (calls.push(['publish', ...a]), `content://media/${calls.length}`),
+    unpublishDownload: async (u) => (calls.push(['unpublish', u]), true),
+    downloadNotesAllowed: () => true,
+    downloadNote: (...a) => (calls.push(['note', ...a]), true),
+    clearDownloadNote: (id) => calls.push(['clear', id]),
+    ...more,
+  })
+  const wait = () => new Promise((r) => setTimeout(r, 10))
+  return { ...b, calls, wait, of: (n) => calls.filter((c) => c[0] === n) }
+}
+
+test('a finished download is copied to the phone and announced', async () => {
+  const { downloads, of, wait, list, phone } = await withPhone()
+  const item = await downloads.startDownload({ url: 'https://files.example/label.pdf' })
+  await wait()
+  assert.deepEqual(of('publish'), [['publish', item.path, 'label.pdf', 'application/pdf']])
+  assert.deepEqual(of('note'), [['note', item.id, 'label.pdf', 'done', -1]])
+  assert.match(list()[0].shared, /^content:/)
+  assert.match(saved(phone)[0].shared, /^content:/, 'remembered after a restart')
+  // Deleting it from the list leaves the phone's copy unless you say so.
+  await downloads.deleteDownload(item.id)
+  assert.equal(of('unpublish').length, 0)
+  const two = await downloads.startDownload({ url: 'https://files.example/two.pdf' })
+  await wait()
+  await downloads.deleteDownload(two.id, { everywhere: true })
+  assert.equal(of('unpublish').length, 1)
+  assert.deepEqual(of('clear').at(-1), ['clear', two.id])
+})
+
+test('private downloads never reach the phone or its notifications, unless you save one', async () => {
+  const { downloads, calls, wait, of } = await withPhone()
+  const item = await downloads.startDownload({ url: 'https://files.example/p.pdf', private: true })
+  const page = await downloads.receiveChunk(chunk('priv', 0, 1), { private: true })
+  await wait()
+  assert.equal(item.status, 'done')
+  assert.equal(page.status, 'done')
+  assert.deepEqual(calls, [])
+  native.modules.BitShields.publishDownload = undefined
+  await wait()
+  assert.deepEqual(of('note'), [])
+})
+
+test('when the phone refuses the copy or the notification, the download still works', async () => {
+  const no = () => {
+    throw new Error('no')
+  }
+  const { downloads, wait } = await withPhone({ publishDownload: async () => no(), downloadNote: no, downloadNotesAllowed: no, clearDownloadNote: no })
+  const item = await downloads.startDownload({ url: 'https://files.example/a.pdf' })
+  await wait()
+  assert.equal(item.status, 'done')
+  assert.equal(item.shared, undefined)
+  await downloads.deleteDownload(item.id)
+})
+
+test('a failed download says so and is not copied', async () => {
+  const { downloads, of, wait } = await withPhone()
+  native.download = async (url, path) => ({ uri: path, status: 500, headers: {} })
+  const item = await downloads.startDownload({ url: 'https://files.example/a.pdf' })
+  await wait()
+  assert.equal(item.status, 'failed')
+  assert.equal(of('publish').length, 0)
+  assert.equal(of('note').at(-1)[3], 'failed')
+})

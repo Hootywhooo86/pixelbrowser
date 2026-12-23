@@ -1,12 +1,22 @@
 // Settings → Downloads: files saved from web pages.
 
 import { useState } from 'react'
-import { View, Text, Alert, ScrollView, Share } from 'react-native'
-import { useDownloads, openDownload, shareDownload, deleteDownload, formatSize, isPdf, openPdf, printDownload, useDownloadLog } from './downloads'
+import { View, Text, Alert, Platform, ScrollView, Share } from 'react-native'
+import { useDownloads, openDownload, shareDownload, deleteDownload, formatSize, isPdf, openPdf, printDownload, saveToPhone, useDownloadLog } from './downloads'
 import { PButton, PText, PCard, PProgress, IconButton } from './ui'
 import { Empty, f } from './ScreenFrame'
 import PixelIcon from './PixelIcon'
 import { C, sys } from './theme'
+
+// The copy in the phone's Downloads is a separate file: ask before deleting that too.
+const remove = (d) => {
+  if (!d.shared) return run(() => deleteDownload(d.id))
+  Alert.alert(`Delete ${d.filename}?`, "There's also a copy in your phone's Downloads folder.", [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Keep the copy', onPress: () => run(() => deleteDownload(d.id)) },
+    { text: 'Delete both', style: 'destructive', onPress: () => run(() => deleteDownload(d.id, { everywhere: true })) },
+  ])
+}
 
 const run = (fn) => fn().catch((e) => Alert.alert("Couldn't do that", String(e?.message || e)))
 
@@ -56,7 +66,7 @@ function DownloadsList() {
       {list.map((d) => {
         const pct = Math.round((d.progress || 0) * 100)
         const status =
-          d.status === 'downloading' ? `Downloading… ${d.progress ? `${pct}%` : ''}` : d.status === 'failed' ? `Failed${d.error ? `: ${d.error}` : ''}` : formatSize(d.size) || 'Done'
+          d.status === 'downloading' ? `Downloading… ${d.progress ? `${pct}%` : ''}` : d.status === 'failed' ? `Failed${d.error ? `: ${d.error}` : ''}` : [formatSize(d.size) || 'Done', d.private ? 'Private: deleted when the app closes' : d.shared ? "Also in your phone's Downloads" : ''].filter(Boolean).join(' · ')
         const pdf = isPdf(d)
         return (
           <PCard key={d.id}>
@@ -66,7 +76,7 @@ function DownloadsList() {
                 <Text style={f.rowTitle} numberOfLines={2}>{d.filename}</Text>
                 <Text style={[f.rowSub, d.status === 'failed' && { color: C.pink }]} numberOfLines={2}>{status}</Text>
               </View>
-              <IconButton icon={d.status === 'downloading' ? 'close' : 'trash'} label={`${d.status === 'downloading' ? 'Cancel' : 'Delete'} ${d.filename}`} onPress={() => run(() => deleteDownload(d.id))} />
+              <IconButton icon={d.status === 'downloading' ? 'close' : 'trash'} label={`${d.status === 'downloading' ? 'Cancel' : 'Delete'} ${d.filename}`} onPress={() => remove(d)} />
             </View>
             {d.status === 'downloading' && <PProgress value={Math.max(d.progress || 0, 0.04)} segments={24} />}
             {d.status === 'done' && (
@@ -75,6 +85,7 @@ function DownloadsList() {
                 {pdf && <PButton small icon="print" label="Print" onPress={() => run(() => printDownload(d))} />}
                 <PButton small hot={!pdf} label={pdf ? 'Open with' : 'Open'} onPress={() => run(() => openDownload(d))} />
                 <PButton small icon="share" label="Share" onPress={() => run(() => shareDownload(d))} />
+                {Platform.OS === 'android' && !d.shared && <PButton small icon="downloads" label="Save to phone" onPress={() => run(async () => (await saveToPhone(d)) && Alert.alert('Saved', `${d.filename} is saved on your phone.`))} />}
               </View>
             )}
           </PCard>

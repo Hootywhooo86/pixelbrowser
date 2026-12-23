@@ -11,6 +11,7 @@ import * as IntentLauncher from 'expo-intent-launcher'
 import * as Sharing from 'expo-sharing'
 import { requireOptionalNativeModule } from 'expo'
 import { fetch as nativeFetch } from 'expo/fetch'
+import { askForNotes, clearNote, clearRunningNotes, note, phoneFolderSupported, publish, unpublish } from './phone-downloads'
 
 const KEY = 'pixel-downloads-v1'
 const DIR = `${FileSystem.documentDirectory}downloads/`
@@ -65,15 +66,36 @@ function patch(id, data) {
   items = items.map((d) => (d.id === id ? { ...d, ...data } : d))
   emit()
   if (data.status !== 'downloading' || data.progress === undefined) persist()
-  if (data.status === 'done') finished(items.find((d) => d.id === id))
+  const item = items.find((d) => d.id === id)
+  if (data.status || data.progress !== undefined) note(item)
+  if (data.status === 'done') finished(item)
 }
 
-// Every finished download: copy it to your chosen folder, and print labels
-// straight away when that's turned on.
+// Every finished download: copy it to your chosen folder, or else the phone's
+// own Downloads, and print labels straight away when that's turned on. Files
+// from private tabs stay inside the app.
 function finished(item) {
   if (!item) return
-  copyToFolder(item).catch(() => {})
   maybeAutoPrint(item)
+  if (!item.private) shareWithPhone(item).catch(() => {})
+}
+
+async function shareWithPhone(item) {
+  if (await copyToFolder(item).catch(() => false)) return
+  if (setting('phoneDownloads') === false) return
+  const shared = await publish(item)
+  if (!shared) return
+  // Deleted in the meantime: take the copy away again.
+  if (items.some((d) => d.id === item.id)) patch(item.id, { shared })
+  else await unpublish(shared)
+}
+
+const setting = (name) => {
+  try {
+    return require('./store').getState()?.[name]
+  } catch {
+    return undefined
+  }
 }
 
 async function load() {
@@ -82,6 +104,7 @@ async function load() {
 }
 
 async function loadList() {
+  clearRunningNotes()
   FileSystem.deleteAsync(PRIVATE_DIR, { idempotent: true }).catch(() => {})
   let raw = null
   try {
@@ -255,6 +278,7 @@ export async function startDownload({ url, filename, mimeType, headers, cookie, 
   emit()
   persist()
 
+  if (!isPrivate) askForNotes()
   let lastTick = 0
   // Send what the page would: the file's own cookies (for signed-in files),
   // where the link was clicked and the browser's own user agent.
@@ -412,15 +436,16 @@ export async function clearDownloadFolder() {
 }
 
 async function copyToFolder(item) {
-  if (Platform.OS !== 'android' || !item?.path) return
+  if (Platform.OS !== 'android' || !item?.path) return false
   const folder = await getDownloadFolder()
-  if (!folder) return
+  if (!folder) return false
   const SAF = FileSystem.StorageAccessFramework
   const ext = extOf(item.filename)
   const base = ext ? item.filename.slice(0, -(ext.length + 1)) : item.filename
   const target = await SAF.createFileAsync(folder.uri, base, item.mimeType || mimeFor(item.filename))
   const data = await FileSystem.readAsStringAsync(item.path, { encoding: FileSystem.EncodingType.Base64 })
   await FileSystem.writeAsStringAsync(target, data, { encoding: FileSystem.EncodingType.Base64 })
+  return true
 }
 
 /** Settings → Downloads → "Print labels right away": opens the print dialog for each new PDF. */
@@ -453,6 +478,26 @@ export async function printDownload(item) {
   // Uses the saved label preset (paper, orientation, printer on iPhone).
   await require('./label-presets').printPdf(item.path)
 }
+
+/**
+ * "Save to phone": put a copy in the phone's Downloads, also for a file from a
+ * private tab. Asks for a folder when Android can't do that by itself (and for
+ * app files, which never go there on their own). Returns true when saved.
+ */
+export async function saveToPhone(item) {
+  const shared = phoneFolderSupported() ? await publish(item).catch(() => null) : null
+  if (!shared) return saveDownloadCopy(item)
+  patch(item.id, { shared })
+  return true
+}
+
+/** One download by its id, once the list is loaded. */
+export async function findDownload(id) {
+  await load()
+  return items.find((d) => d.id === id) || null
+}
+
+export const isAppFile = (item) => /^(apk|apks|apkm|xapk|aab)$/.test(extOf(item?.filename)) || /android\.package/i.test(item?.mimeType || '')
 
 /**
  * Save a copy where you can find it outside the app. Android asks which
@@ -501,8 +546,11 @@ export async function shareDownload(item) {
   await Sharing.shareAsync(item.path, { mimeType: item.mimeType || mimeFor(item.filename), dialogTitle: item.filename })
 }
 
-/** Remove from the list and delete the file (stops it if still downloading). */
-export async function deleteDownload(id) {
+/**
+ * Remove from the list and delete the file (stops it if still downloading).
+ * everywhere: also the copy in the phone's Downloads.
+ */
+export async function deleteDownload(id, { everywhere = false } = {}) {
   const item = items.find((d) => d.id === id)
   const task = tasks.get(id)
   if (task) {
@@ -512,7 +560,9 @@ export async function deleteDownload(id) {
   items = items.filter((d) => d.id !== id)
   emit()
   persist()
+  clearNote(id)
   if (item?.path) await FileSystem.deleteAsync(item.path, { idempotent: true }).catch(() => {})
+  if (everywhere && item?.shared) await unpublish(item.shared).catch(() => {})
 }
 
 const subscribe = (l) => {

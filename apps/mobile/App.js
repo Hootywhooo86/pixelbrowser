@@ -5,6 +5,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { View, Text, Pressable, StyleSheet, Platform, Linking, Alert, ToastAndroid, ScrollView, AppState, BackHandler, Keyboard, Dimensions, Share, useWindowDimensions } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
+import * as Clipboard from 'expo-clipboard'
 import { useFonts } from 'expo-font'
 import { WebView } from 'react-native-webview'
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -18,7 +19,7 @@ import { loadStore, getState, putRecord, putRecords, addHistory, useStore, updat
 import { setAIEnabled, session } from './src/ai'
 import { checkForAppUpdate } from './src/updates'
 import { startSync } from './src/sync'
-import { startDownload, looksLikeDownload, guessFilename, receiveChunk, isPdf, openPdf, onOpenPdf, logDownloadEvent } from './src/downloads'
+import { startDownload, looksLikeDownload, guessFilename, receiveChunk, isPdf, openPdf, onOpenPdf, openDownload, findDownload, isAppFile, logDownloadEvent } from './src/downloads'
 import { CAPTURE_DOWNLOADS_JS, fetchInPageJS } from './src/download-capture'
 import PdfViewer from './src/PdfViewer'
 import { addBookmark, removeBookmark, isBookmarked } from './src/bookmarks'
@@ -82,6 +83,11 @@ import { fillAliasJS } from './src/aliases'
 import SharingScreen from './src/SharingScreen'
 import DangerScreen from './src/DangerScreen'
 import QrSheet from './src/QrSheet'
+import LinkMenu, { readLongPress, imageSearchUrl } from './src/LinkMenu'
+import VoiceSheet from './src/VoiceSheet'
+import { newTabKey, isTabKey, tabName, forgetTabState, keepTabStates, clearTabStates, onTabStatesCleared } from './src/tab-state'
+import { darkWith, DARK_PAGE } from './src/dark-sites'
+import { readAppLink } from './src/app-links'
 import { cleanUrl, DE_AMP_JS } from '@pixelbrowser/shields-core'
 import { hostOf, isWeb, originOf, sameAddress, typedAddress } from './src/browser/address'
 import { decide } from './src/browser/navigation-policy'
@@ -110,7 +116,8 @@ function normalizeInput(input, aiEnabled = true) {
 // nav is the last address the app sent the tab to. Its number goes up every
 // time, so asking for the same address twice still loads it.
 // opener: the tab that opened this one (Back returns to it).
-const newTab = (url = homeUrl(), opts = {}) => ({ id: nextTabId++, url, nav: { uri: url, n: 0 }, gen: 0, opener: opts.opener ?? null, title: 'New tab', loading: url !== NEW_TAB_URL, error: null, canGoBack: false, canGoForward: false, private: !!opts.private, space: opts.space || getState().activeSpace || 'personal' })
+// key: names the tab's saved Back history (src/tab-state.js), also after a restart.
+const newTab = (url = homeUrl(), opts = {}) => ({ id: nextTabId++, key: newTabKey(), url, nav: { uri: url, n: 0 }, gen: 0, opener: opts.opener ?? null, title: 'New tab', loading: url !== NEW_TAB_URL, error: null, canGoBack: false, canGoForward: false, private: !!opts.private, space: opts.space || getState().activeSpace || 'personal' })
 
 // Tabs from last time: everything (Settings → Tabs → Reopen my tabs, on by
 // default) or just the pinned ones. Private tabs are never saved.
@@ -118,7 +125,7 @@ function restoredTabs() {
   const s = getState()
   const saved = (s.savedTabs || []).filter((t) => t?.url && ((s.restoreTabs !== false && !s.closeTabsOnExit) || t.pinned))
   if (!saved.length) return [newTab()]
-  const list = saved.map((t) => ({ ...newTab(t.url, { space: t.space }), title: t.title || t.url, pinned: !!t.pinned, group: t.group || null, loading: false }))
+  const list = saved.map((t) => ({ ...newTab(t.url, { space: t.space }), title: t.title || t.url, pinned: !!t.pinned, group: t.group || null, loading: false, ...(isTabKey(t.key) ? { key: t.key } : {}) }))
   // Every launch starts on a fresh homepage; the old tabs wait in the tab grid.
   if (s.startOnHome !== false) list.push(newTab())
   return list
@@ -272,6 +279,7 @@ function Browser() {
   const activeSpace = useStore((s) => s.activeSpace || 'personal')
   const familyLinks = useStore((s) => s.familyLinks || {})
   const hideBarsOnScroll = useStore((s) => !!s.hideBarsOnScroll)
+  const darkSites = useStore((s) => darkWith(s.darkSites))
   const shieldsJS = useShieldsScript()
   const shieldsOn = useStore((s) => s.shields?.enabled !== false)
   const insets = useSafeAreaInsets()
@@ -314,6 +322,8 @@ function Browser() {
   const [kidsBlocked, setKidsBlocked] = useState(null)
   const [danger, setDanger] = useState(null) // { tabId, url, host, list }: phishing warning over the tab
   const [qr, setQr] = useState(null) // 'show' | 'scan'
+  const [pressed, setPressed] = useState(null) // the link or image that was long-pressed
+  const [voiceOpen, setVoiceOpen] = useState(false) // voice search from the home screen widget
   const [popup, setPopup] = useState(null) // { tabId, url }: a pop-up that opened without a tap
   const lastLoad = useRef({}) // tab id -> { url, at }: the last address asked for, so rewrites can't loop
   const crashes = useRef({}) // tab id -> when its page last crashed
@@ -322,6 +332,12 @@ function Browser() {
   useEffect(() => onPipChanged(setPip), [])
   useEffect(() => onMediaControl((a) => mediaTab.current && views.current[mediaTab.current]?.injectJavaScript(a === 'play' ? RESUME_JS : PAUSE_ALL_JS)), [])
   useEffect(() => onWatcherNotificationTap((url) => openTab(url)), [])
+  // Saved Back histories: drop the ones of tabs that aren't open any more, and
+  // when history is cleared (Android empties the open pages' lists itself).
+  useEffect(() => {
+    keepTabStates(tabsRef.current.filter((t) => !t.private).map((t) => t.key))
+    return onTabStatesCleared(() => setTabs((list) => list.map((t) => (t.private ? t : { ...t, canGoBack: false, canGoForward: false }))))
+  }, [])
   const [pdf, setPdf] = useState(null) // downloaded PDF open in the viewer
   // Android hands files it can't show (PDFs, attachments) to the app here,
   // with the page's sign-in cookies, instead of its own download manager.
@@ -333,6 +349,9 @@ function Browser() {
       logDownloadEvent('new window → tab', e.url)
       const from = tabsRef.current.find((t) => t.id === activeRef.current)
       openTab(e.url, { private: e.private ?? !!from?.private, opener: from?.id })
+    })
+    const pressSub = nativeWeb?.addListener?.('onLongPress', (e) => {
+      if (String(e?.tab) === String(activeRef.current)) longPressed(e)
     })
     const popSub = nativeWeb?.addListener?.('onPopupBlocked', (e) => {
       if (/^https?:/i.test(e?.url || '')) setPopup({ tabId: activeRef.current, url: e.url })
@@ -358,6 +377,7 @@ function Browser() {
     return () => {
       sub?.remove?.()
       tabSub?.remove?.()
+      pressSub?.remove?.()
       popSub?.remove?.()
       permSub?.remove?.()
     }
@@ -435,7 +455,8 @@ function Browser() {
     delete historyWait.current[id]
     if (url === NEW_TAB_URL) {
       stopWaiting(id)
-      return setTabs((list) => list.map((x) => (x.id === id ? { ...x, url, title: 'New tab', nav: { uri: url, n: x.nav.n + 1 }, loading: false, error: null, canGoBack: false, canGoForward: false } : x)))
+      forgetTabState(t.key) // starting over: the old pages don't come back
+      return setTabs((list) => list.map((x) => (x.id === id ? { ...x, url, title: 'New tab', key: newTabKey(), nav: { uri: url, n: x.nav.n + 1 }, loading: false, error: null, canGoBack: false, canGoForward: false } : x)))
     }
     setProgress(id, 0.05)
     keepWaiting(id)
@@ -505,7 +526,9 @@ function Browser() {
     if (ok.risky) setTimeout(() => setDanger({ tabId: tab.id, url, ...ok.risky }), 0)
     if (ok.kids) setTimeout(() => setKidsBlocked({ tabId: tab.id, host: hostOf(url) }), 0)
     setTabs((list) => [...list, tab])
-    setActiveId(tab.id)
+    // In the background it still loads: awake keeps its page alive.
+    if (opts?.background) setAwake((a) => [...a.slice(-2), tab.id])
+    else setActiveId(tab.id)
     if (!tab.private) emit('tab.opened')
     else if (!privateJarSupported && !warnedPrivate) {
       warnedPrivate = true
@@ -519,6 +542,7 @@ function Browser() {
   const dropTab = (id) => {
     clearTimeout(stuckTimers.current[id])
     setProgress(id, null)
+    forgetTabState(tabsRef.current.find((t) => t.id === id)?.key)
     for (const m of [views, stuckTimers, lastLoad, crashes, heard, historyWait]) delete m.current[id]
     setThumbs(({ [id]: _gone, ...rest }) => rest)
   }
@@ -611,7 +635,7 @@ function Browser() {
   const saveTabs = () => {
     const list = tabsRef.current.filter((t) => !t.private && /^https?:/i.test(t.url || ''))
     update((s) => {
-      s.savedTabs = list.map((t) => ({ url: t.url, title: t.title, space: t.space || 'personal', pinned: !!t.pinned, group: t.group || null }))
+      s.savedTabs = list.map((t) => ({ key: t.key, url: t.url, title: t.title, space: t.space || 'personal', pinned: !!t.pinned, group: t.group || null }))
       s.savedActive = Math.max(0, list.findIndex((t) => t.id === activeRef.current))
     })
   }
@@ -637,6 +661,7 @@ function Browser() {
       const gone = Object.values(getState().records.history).filter((r) => !r.deleted && (r.data?.visitedAt || r.updatedAt) >= cutoff)
       if (gone.length) putRecords('history', gone.map((r) => ({ id: r.id, data: null, deleted: true })))
       closeAllTabs({ private: true })
+      clearTabStates()
       setThumbs({})
       toast('Private tabs closed and recent history wiped')
     }
@@ -674,6 +699,8 @@ function Browser() {
   // Links opened from other apps (Bit Browser as the default browser) open as new tabs.
   useEffect(() => {
     const open = (url) => {
+      const link = readAppLink(url)
+      if (link) return openAppAction(link)
       if (!url || !/^https?:/i.test(url)) return
       // A home-screen shortcut: go back to its tab if it's still open.
       if (isHomeShortcut(url)) {
@@ -690,6 +717,67 @@ function Browser() {
     const sub = Linking.addEventListener('url', (e) => open(e.url))
     return () => sub.remove()
   }, [])
+
+  // The home screen widget's buttons and tapped download notifications. Other
+  // apps can send these too (see src/app-links.js): nothing here deletes,
+  // changes or sends anything.
+  const openAppAction = ({ action, id }) => {
+    for (const close of [setTabsOpen, setSettingsOpen, setMenuOpen, setDownloadsOpen, setBookmarksOpen, setHistoryOpen, setSiteSheet, setMediaOpen, setAiOpen]) close(false)
+    setTool(null)
+    for (const drop of [setPressed, setReader, setQr, setPdf]) drop(null)
+    if (action === 'download') {
+      setDownloadsOpen(true)
+      findDownload(id).then((item) => {
+        // Installing an app takes a tap on it in the list.
+        if (item?.status !== 'done' || item.private || isAppFile(item)) return
+        if (isPdf(item)) {
+          setDownloadsOpen(false)
+          openPdf(item)
+        } else openDownload(item).catch(() => {})
+      })
+      return
+    }
+    const priv = action === 'private'
+    if (priv && isKidsMode()) return
+    // Again and again doesn't pile up empty tabs.
+    const space = getState().activeSpace || 'personal'
+    const empty = tabsRef.current.find((t) => t.url === NEW_TAB_URL && !!t.private === priv && (priv || (t.space || 'personal') === space))
+    if (empty) setActiveId(empty.id)
+    else openTab(priv ? homeUrl() : NEW_TAB_URL, { private: priv })
+    if (action === 'voice') return setVoiceOpen(true)
+    if (priv) return
+    setAddress('')
+    setTimeout(() => setEditing(true), 250) // once the screen is there, so the keyboard opens
+  }
+
+  // Long-press on a link or an image.
+  const longPressed = (e) => {
+    const target = readLongPress(e)
+    const tab = tabsRef.current.find((t) => t.id === activeRef.current)
+    if (target && tab && tab.url !== NEW_TAB_URL) setPressed({ ...target, private: target.private || !!tab.private, page: target.page || tab.url, tabId: tab.id })
+  }
+  const pressAction = (action, { link, image, text, page, private: priv, tabId }) => {
+    const copy = (value, done) => Clipboard.setStringAsync(value).then(() => toast(done), () => toast("Couldn't copy that"))
+    const open = (url, opts) => isWeb(url) && openTab(url, { private: priv, opener: tabId, ...opts })
+    if (action === 'open') open(link)
+    else if (action === 'background') open(link, { background: true }) && toast('Opened in a background tab')
+    else if (action === 'private') open(link, { private: true })
+    else if (action === 'copyLink') copy(link, 'Link copied')
+    else if (action === 'copyText') copy(text, 'Text copied')
+    else if (action === 'shareLink') Share.share({ message: link }).catch(() => {})
+    else if (action === 'downloadLink') isWeb(link) && download(link, { referer: page, userAgent: BROWSER_UA, private: priv })
+    else if (action === 'openImage') open(image)
+    else if (action === 'copyImage') copy(image, 'Image address copied')
+    else if (action === 'shareImage') Share.share({ message: image }).catch(() => {})
+    else if (action === 'searchImage') isWeb(image) && open(imageSearchUrl(image))
+    else if (action === 'saveImage') {
+      // An image the page made itself only exists inside that page.
+      if (/^blob:/i.test(image)) return views.current[tabId]?.injectJavaScript(fetchInPageJS(image, 'image'))
+      saveMedia({ src: image }, page, { private: priv })
+        .then((i) => (i?.status === 'failed' ? Alert.alert('Download failed', i.error) : toast('Image saved. Find it in Menu > Downloads.')))
+        .catch(downloadFailed)
+    }
+  }
 
   // The browser API the shared AI agent drives.
   const browser = useMemo(
@@ -818,12 +906,8 @@ function Browser() {
       if (msg.__bitMedia.video && tab.id === activeRef.current) setAutoPip(fullscreenRef.current && msg.__bitMedia.playing, msg.__bitMedia.w, msg.__bitMedia.h)
       return
     }
-    if (msg.__bitImage) {
-      return Alert.alert('Save image?', msg.__bitImage.alt || '', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Save', onPress: () => saveMedia(msg.__bitImage, tab.url).then((i) => (i?.status === 'failed' ? Alert.alert('Download failed', i.error) : toast('Image saved. Find it in Menu > Downloads.'))).catch(downloadFailed) },
-      ])
-    }
+    // iPhone only; Android sends onLongPress itself.
+    if (msg.__bitLongPress) return Platform.OS === 'ios' && tab.id === activeRef.current && longPressed({ image: msg.__bitLongPress.image, text: msg.__bitLongPress.text, page: tab.url })
     if (msg.__bitSleepEnded) return sleepEnded()
     if (msg.__bitExternal) return openExternal(msg.__bitExternal)
     if (msg.__bitPick !== undefined) {
@@ -1645,7 +1729,7 @@ function Browser() {
         <View ref={pageArea} collapsable={false} style={{ flex: 1 }}>
           {tabs.map((t) => (
             (t.private || live.includes(t.id)) && (
-              <TabView key={`${t.id}.${t.gen}`} tab={t} active={t.id === active.id} paused={t.id === active.id && onHome && pageLock} autoplay={autoplay} textZoom={textZoom} aiEnabled={aiEnabled} watchScroll={hideBarsOnScroll} shieldsJS={shieldsJS} siteKey={JSON.stringify(getSite(t.url))} h={handlers} />
+              <TabView key={`${t.id}.${t.gen}`} tab={t} active={t.id === active.id} paused={t.id === active.id && onHome && pageLock} autoplay={autoplay} textZoom={textZoom} aiEnabled={aiEnabled} watchScroll={hideBarsOnScroll} shieldsJS={shieldsJS} siteKey={JSON.stringify(getSite(t.url))} dark={darkSites && !getSite(t.url).noDark} h={handlers} />
             )
           ))}
         </View>
@@ -1935,6 +2019,8 @@ function Browser() {
           />
         )}
       </Screen>
+      <LinkMenu target={pressed} canOpenPrivate={!isKidsMode()} onAction={pressAction} onClose={() => setPressed(null)} />
+      {voiceOpen && <VoiceSheet onText={go} onClose={() => setVoiceOpen(false)} />}
       <Screen open={!!qr}>
         {() => (
           <QrSheet visible={!!qr} mode={qr || 'show'} url={active.url} title={active.title} onOpen={(url) => openTab(url)} onClose={() => setQr(null)} />
@@ -1963,7 +2049,7 @@ const NO_MENU = []
 
 // One tab's page. Memoized so typing in the address bar, agent steps or
 // other tabs loading don't re-render every open page.
-const TabView = memo(function TabView({ tab: t, active, paused, autoplay, textZoom, aiEnabled, watchScroll, shieldsJS, siteKey, h }) {
+const TabView = memo(function TabView({ tab: t, active, paused, autoplay, textZoom, aiEnabled, watchScroll, shieldsJS, siteKey, dark, h }) {
   // Per-site settings arrive as a JSON string so the memo comparison stays cheap.
   const site = useMemo(() => JSON.parse(siteKey || '{}'), [siteKey])
   const js = useMemo(() => `${injectedJS(autoplay)}\n${autoconsentFor(site, getState())}\ntrue;`, [autoplay, site])
@@ -1990,7 +2076,10 @@ const TabView = memo(function TabView({ tab: t, active, paused, autoplay, textZo
       // Hidden tabs must not take up space: the WebView's outer
       // container is flex: 1 by default, so hide that, not just the page.
       containerStyle={active ? st.pageBox : st.hidden}
-      style={st.page}
+      style={dark ? st.darkPage : st.page}
+      forceDarkOn={dark}
+      // Which tab this is, for long-presses and its saved Back history.
+      nativeID={tabName(t)}
       incognito={t.private}
       thirdPartyCookiesEnabled={!t.private && (SIGN_IN_HOSTS.test(hostOf(t.url)) || !siteShieldsOn(t.url))}
       userAgent={site.desktop ? DESKTOP_UA : BROWSER_UA}
@@ -2065,6 +2154,7 @@ const st = StyleSheet.create({
   mini: { height: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: C.panel, borderBottomWidth: 2 },
   miniText: { color: C.muted, fontSize: 12 },
   page: { flex: 1, backgroundColor: '#fff' },
+  darkPage: { flex: 1, backgroundColor: DARK_PAGE },
   pageBox: { flex: 1 },
   hidden: { display: 'none' },
   agentFrame: { borderWidth: 4, borderColor: C.pink },

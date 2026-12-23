@@ -9,6 +9,7 @@ import { PButton, PHeader, IconButton } from './ui'
 import { FullPage, SearchField, Empty, f } from './ScreenFrame'
 import SiteIcon, { hostOf } from './pixel/SiteIcon'
 import { C } from './theme'
+import { clearTabStates } from './tab-state'
 
 const startOfDay = (t) => new Date(t).setHours(0, 0, 0, 0)
 
@@ -26,6 +27,7 @@ const timeOf = (t) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric
 export function clearHistorySince(since) {
   const gone = liveRecords('history').filter((r) => (r.data?.visitedAt || r.updatedAt) >= since)
   if (gone.length) putRecords('history', gone.map((r) => ({ id: r.id, data: null, deleted: true })))
+  clearTabStates()
 }
 
 export default function HistoryScreen({ visible, onClose, onOpen }) {

@@ -11,6 +11,7 @@ import { useSlice } from './select'
 import { PButton, PSwitch, PText } from './ui'
 import { BottomSheet, Chip, Label, Note, f } from './ScreenFrame'
 import PixelIcon from './PixelIcon'
+import { darkWith } from './dark-sites'
 
 const CHOICES = [
   ['ask', 'Ask'],
@@ -28,6 +29,7 @@ export default function SiteSettingsSheet({ visible, url, onClose, onChanged }) 
   useSlice('shields') // re-render when Shields change
   const baseZoom = useStore((s) => s.textZoom || 100)
   const hidden = useHidden(url)
+  const darkOn = useStore((s) => darkWith(s.darkSites))
   const [cleared, setCleared] = useState('')
   useEffect(() => setCleared(''), [visible, host])
   if (!visible) return null
@@ -53,6 +55,12 @@ export default function SiteSettingsSheet({ visible, url, onClose, onChanged }) 
           <Row icon="translate" label="Always translate" note="Translate this site into your language when it opens">
             <PSwitch accessibilityLabel="Always translate" value={!!site.translate} onChange={(v) => change({ translate: v }, 'translate')} />
           </Row>
+
+          {darkOn && (
+            <Row icon="moon" label="Dark page" note="Turn off if this site looks wrong in the dark">
+              <PSwitch accessibilityLabel="Dark page" value={!site.noDark} onChange={(v) => change({ noDark: !v }, 'dark')} />
+            </Row>
+          )}
 
           <Label>Permissions</Label>
           {[

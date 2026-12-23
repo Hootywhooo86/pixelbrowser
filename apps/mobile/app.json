@@ -121,6 +121,7 @@
       "expo-notifications",
       "expo-background-task",
       "./plugins/with-pip",
+      "./plugins/with-widget",
       [
         "expo-speech-recognition",
         {

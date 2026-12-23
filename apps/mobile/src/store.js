@@ -88,7 +88,9 @@ function defaults() {
     startOnHome: true, // open a fresh homepage tab every launch
     // v0.4
     closedTabs: [], // [{ url, title, space, closedAt }] newest last, for "Reopen closed tab"
-    siteSettings: {}, // host -> { desktop, camera, microphone, location, notifications: 'ask'|'allow'|'block', textZoom, translate }
+    darkSites: 'off', // dark websites: 'off' | 'on' | 'theme'
+    phoneDownloads: true, // Android: downloads also go to the phone's Downloads folder
+    siteSettings: {}, // host -> { desktop, noDark, camera, microphone, location, notifications: 'ask'|'allow'|'block', textZoom, translate }
     businessProfile: null, // { company, name, street, city, region, postal, country, phone, email } for form filling
     autoPrintLabels: false, // open the print dialog right after a PDF label downloads
     crashReports: false, // opt-in; reports stay on the phone until you share them

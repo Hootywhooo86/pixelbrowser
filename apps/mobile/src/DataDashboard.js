@@ -8,6 +8,7 @@ import { useSettings } from './select'
 import { useDownloads, deleteDownload, formatSize } from './downloads'
 import { PButton, PBadge, PHeader } from './ui'
 import { C, sys } from './theme'
+import { clearTabStates } from './tab-state'
 
 const sizeOf = (v) => {
   try {
@@ -46,7 +47,7 @@ export default function DataDashboard() {
       count: liveRecords('history').length,
       size: recSize('history'),
       synced: s.sync.enabled,
-      onDelete: () => confirm('Delete all history?', 'Also removed from your synced devices.', () => wipeCollection('history')),
+      onDelete: () => confirm('Delete all history?', 'Also removed from your synced devices.', () => (wipeCollection('history'), clearTabStates())),
     },
     {
       id: 'memory',
@@ -66,7 +67,7 @@ export default function DataDashboard() {
       count: downloads.length,
       sizeText: formatSize(downloads.reduce((sum, d) => sum + (d.size || 0), 0)) || '0 B',
       synced: false,
-      onDelete: downloads.length ? () => confirm('Delete all downloads?', 'The files are removed from this phone.', () => downloads.forEach((d) => deleteDownload(d.id).catch(() => {}))) : null,
+      onDelete: downloads.length ? () => confirm('Delete all downloads?', 'The files are removed from this phone.', () => downloads.forEach((d) => deleteDownload(d.id, { everywhere: true }).catch(() => {}))) : null,
     },
     {
       id: 'agentLog',

@@ -9,7 +9,7 @@ const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
 const SHAPES = {
   __bitPrintHtml: (v) => obj(v) && str(v.html),
   __bitMedia: obj,
-  __bitImage: (v) => obj(v) && str(v.src || v.url || ''),
+  __bitLongPress: (v) => obj(v) && str(v.image),
   __bitExternal: (v) => str(v) && /^(tel|sms|smsto|mailto|geo|intent|market|whatsapp):/i.test(v),
   __bitPick: (v) => v === null || v === false || (obj(v) && str(v.selector)),
   __bitTrackingText: (v) => str(v) || obj(v) || Array.isArray(v),

@@ -83,6 +83,36 @@ test('pop-ups, permissions, sign-in and files go through the app', () => {
   assert.match(files, /callback\.onReceiveValue\(null\)/)
 })
 
+test('tabs are restored before their first load, and saved before they go', () => {
+  const impl = read(MAIN + 'RNCWebViewManagerImpl.kt')
+  assert.match(impl, /if \(!BitShieldsHook\.restoreTab\(viewWrapper\.webView, bitUri\)\) loadSource\(viewWrapper, source\)/)
+  assert.match(impl, /return RNCWebView\(BitShieldsHook\.tabContext\(context\)\)/)
+  assert.match(impl, /BitShieldsHook\.setDark\(view, enabled\)/)
+  assert.ok(!impl.includes('FORCE_DARK'))
+  const view = read(MAIN + 'RNCWebView.java')
+  assert.match(view, /void cleanupCallbacksAndDestroy\(\) \{\s+\/\/[^\n]+\s+BitShieldsHook\.closing\(this\);/)
+  const client = read(MAIN + 'RNCWebViewClient.java')
+  assert.match(client, /BitShieldsHook\.pageFinished\(webView\);/)
+  assert.match(client, /BitShieldsHook\.rendererGone\(webView\);/)
+})
+
+test('the widget: every name BitWidget looks up is written, and the manifest entry is added once', () => {
+  const { writeWidget, addReceiver } = require('../plugins/with-widget.js')
+  const res = fs.mkdtempSync(path.join(os.tmpdir(), 'bit-widget-'))
+  temps.push(res)
+  writeWidget(mobile, res)
+  const layout = fs.readFileSync(path.join(res, 'layout/bit_widget.xml'), 'utf8')
+  const kt = fs.readFileSync(path.join(mobile, 'modules/bit-shields/android/src/main/java/expo/modules/bitshields/BitWidget.kt'), 'utf8')
+  const ids = [...kt.matchAll(/button\(context, views, "(\w+)"/g)].map((m) => m[1])
+  assert.equal(ids.length, 3)
+  for (const id of ids) assert.ok(layout.includes(`@+id/${id}"`), id)
+  for (const [, name] of layout.matchAll(/@drawable\/(\w+)/g)) assert.ok(fs.existsSync(path.join(res, `drawable/${name}.xml`)) || fs.existsSync(path.join(res, `drawable-xxhdpi/${name}.png`)), name)
+  const manifest = { application: [{}] }
+  addReceiver(manifest)
+  addReceiver(manifest)
+  assert.equal(manifest.application[0].receiver.length, 1)
+})
+
 test('every method the hook looks up exists in BitShields.kt', () => {
   const hook = read(MAIN + 'BitShieldsHook.java')
   const kt = fs.readFileSync(path.join(mobile, 'modules/bit-shields/android/src/main/java/expo/modules/bitshields/BitShields.kt'), 'utf8')
@@ -99,7 +129,7 @@ test('every event the module sends is registered', () => {
   const kt = fs.readFileSync(path.join(mobile, 'modules/bit-shields/android/src/main/java/expo/modules/bitshields/BitShieldsModule.kt'), 'utf8')
   const events = kt.match(/Events\(([^)]*)\)/)[1]
   for (const [, name] of kt.matchAll(/sendEvent\("(\w+)"/g)) assert.ok(events.includes(`"${name}"`), name)
-  for (const f of ['clearPrivateData', 'privateProfileSupported', 'cookieFor', 'setSitePermissions', 'nativePermissions', 'openAppLink', 'dial', 'forgetSite']) assert.ok(kt.includes(`Function("${f}")`), f)
+  for (const f of ['clearPrivateData', 'privateProfileSupported', 'cookieFor', 'setSitePermissions', 'nativePermissions', 'openAppLink', 'dial', 'forgetSite', 'forgetTab', 'keepTabs', 'clearTabs', 'darkSitesSupported', 'isWidgetKey', 'publishDownload', 'unpublishDownload', 'downloadNotesAllowed', 'downloadNote', 'clearDownloadNote', 'clearRunningDownloadNotes']) assert.ok(kt.includes(`Function("${f}")`), f)
 })
 
 test('a moved spot or an older patch stops prebuild and leaves every file alone', () => {

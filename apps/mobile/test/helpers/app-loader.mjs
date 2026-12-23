@@ -62,7 +62,7 @@ export const deleteAsync = async (p) => { n.files.delete(p) }
 export const copyAsync = async ({ from, to }) => { n.files.set(to, n.files.get(from)) }
 export const createDownloadResumable = (url, path, opts, cb) => ({ downloadAsync: () => n.download(url, path, opts, cb), cancelAsync: async () => {} })`
     case 'react-native':
-      return 'export const Platform = { OS: "android", select: (o) => o.android }; export const Linking = {}, StyleSheet = { create: (x) => x }, View = "View", Text = "Text", Alert = {}, AppState = {}'
+      return 'export const Platform = { OS: "android", Version: 34, select: (o) => o.android }; export const Linking = {}, StyleSheet = { create: (x) => x }, View = "View", Text = "Text", Alert = {}, AppState = {}, PermissionsAndroid = undefined'
     case 'react':
       return `${g}const r = () => n.react
 export const useRef = (v) => r().useRef(v), useState = (v) => r().useState(v), useEffect = (f, d) => r().useEffect(f, d), useMemo = (f) => f(), useCallback = (f) => f, memo = (x) => x
