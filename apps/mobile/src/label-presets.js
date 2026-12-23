@@ -10,8 +10,8 @@ import { getState, update } from './store'
 import { useSlice } from './select'
 
 export const PAPERS = {
-  '4x6': { label: '4×6 LABEL', width: 288, height: 432 }, // points (72/in)
-  letter: { label: 'LETTER', width: 612, height: 792 },
+  '4x6': { label: '4×6 label', width: 288, height: 432 }, // points (72/in)
+  letter: { label: 'Letter', width: 612, height: 792 },
 }
 
 const DEFAULT = { paper: '4x6', orientation: 'portrait', printerUrl: '', printerName: '' }
@@ -52,7 +52,7 @@ export async function printPdf(uri) {
   }
 }
 
-/** Short text for the PRINTER chip, e.g. "4×6 LABEL · Zebra". */
+/** Short text for the PRINTER chip, e.g. "4×6 label · Zebra". */
 export function presetLabel(p = getPreset()) {
-  return [PAPERS[p.paper]?.label || p.paper, p.orientation === 'landscape' ? 'LANDSCAPE' : null, p.printerName || null].filter(Boolean).join(' · ')
+  return [PAPERS[p.paper]?.label || p.paper, p.orientation === 'landscape' ? 'Landscape' : null, p.printerName || null].filter(Boolean).join(' · ')
 }

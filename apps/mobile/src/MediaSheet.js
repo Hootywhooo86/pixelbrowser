@@ -11,10 +11,10 @@ import { C } from './theme'
 import { SPEEDS, speedFor, cantSave, saveMedia, onSleepChange, isPipSupported, setBackgroundPlay } from './media'
 
 const SLEEP = [
-  [15, '15 MIN'],
-  [30, '30 MIN'],
-  [60, '1 HOUR'],
-  ['end', 'END OF VIDEO'],
+  [15, '15 min'],
+  [30, '30 min'],
+  [60, '1 hour'],
+  ['end', 'End of video'],
 ]
 
 const left = (endsAt) => {

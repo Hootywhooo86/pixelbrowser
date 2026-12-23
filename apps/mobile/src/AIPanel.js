@@ -382,7 +382,7 @@ const st = StyleSheet.create({
   ai: { gap: 8, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 14 },
   tool: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 6 },
   status: { ...px(20), color: C.orangeText, paddingHorizontal: 14, paddingVertical: 6 },
-  composer: { gap: 8, paddingTop: 8, paddingHorizontal: 10, paddingBottom: 12, backgroundColor: C.panel, borderTopWidth: U, borderTopColor: C.outline },
+  composer: { gap: 8, paddingTop: 8, paddingHorizontal: 10, paddingBottom: 26, backgroundColor: C.panel, borderTopWidth: U, borderTopColor: C.outline },
   chips: { gap: 6, paddingRight: 10 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   picker: { maxHeight: 176, paddingVertical: 4, paddingHorizontal: 4 },

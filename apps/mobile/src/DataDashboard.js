@@ -106,7 +106,7 @@ export default function DataDashboard() {
             {!!r.note && <Text style={st.muted}>{r.note}</Text>}
           </View>
           <View style={{ alignItems: 'flex-end', gap: 6 }}>
-            <PBadge label={r.synced ? 'Synced' : 'This phone'} color={r.synced ? C.teal : C.muted} />
+            <PBadge label={r.synced ? 'Synced' : 'This phone'} color={r.synced ? C.tealText : C.muted} style={{ alignSelf: 'flex-end' }} />
             {r.onDelete && <PButton small icon="trash" label="Delete" disabled={!r.count} onPress={r.onDelete} accessibilityLabel={`Delete ${r.label}`} />}
           </View>
         </View>

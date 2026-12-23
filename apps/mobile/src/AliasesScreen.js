@@ -67,7 +67,7 @@ export default function AliasesScreen({ visible = true, onClose, onFill, pageHos
           </View>
           <Note>Get your key: {ALIAS_PROVIDERS[pick].keyHelp}.</Note>
           <Field value={key} onChangeText={setKey} placeholder="API key" secureTextEntry accessibilityLabel="API key" />
-          <Field value={base} onChangeText={setBase} placeholder={`Server (optional, default ${ALIAS_PROVIDERS[pick].baseUrl})`} accessibilityLabel="Server address" />
+          <Field value={base} onChangeText={setBase} placeholder={`Server (optional)`} accessibilityLabel="Server address" />
           <View style={f.actions}>
             <PButton hot label={busy ? 'Checking…' : 'Connect'} disabled={busy || !key.trim()} onPress={() => run(async () => (await connectAliases(pick, key, base), setKey(''), await refresh()))} />
             <PButton small label="Make an account" onPress={() => Linking.openURL(ALIAS_PROVIDERS[pick].signup)} />

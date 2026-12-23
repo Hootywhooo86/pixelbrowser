@@ -33,6 +33,9 @@ const variantOf = (hot, color, tone) => {
   return 'primary'
 }
 
+// Simple shapes that turn one colour on a teal button; detailed icons keep their own.
+const PLAIN = new Set(['plus', 'close', 'check', 'send', 'back', 'forward', 'reload', 'up', 'down', 'more', 'play', 'stop'])
+
 /**
  * Chunky pixel button. `hot` makes it the main one; with it, color C.pink,
  * C.purple or C.orange picks the danger, private or amber look (or pass
@@ -57,7 +60,7 @@ export function PButton({ label, icon, onPress, onLongPress, hot, color, tone, d
     >
       {({ pressed }) => (
         <PixelFrame variant={variant} pressed={pressed} style={[s.btn, small && s.small, cross && s.square]}>
-          {icon || cross ? <PixelIcon name={cross ? 'close' : icon} size={24} tint={variant === 'primary' ? ink : undefined} /> : null}
+          {icon || cross ? <PixelIcon name={cross ? 'close' : icon} size={24} tint={variant === 'primary' && PLAIN.has(cross ? 'close' : icon) ? ink : undefined} /> : null}
           {text ? (
             <Text numberOfLines={small ? 1 : 2} style={[s.btnText, small && s.btnTextSmall, { color: ink }]}>
               {text}

@@ -87,7 +87,7 @@ export default function WatchersScreen({ visible, onClose, currentUrl = '', curr
               !!w.lastSummary && <Text style={f.rowSub} numberOfLines={2}>{w.lastSummary}</Text>
             )}
             <Text style={[f.rowSub, w.error && { color: C.pink }]} numberOfLines={2}>
-              {w.error ? w.error : `${EVERY.find((e) => e.hours === w.every)?.label || 'Every day'} · checked ${ago(w.lastCheck)}`}
+              {w.error ? w.error : `${EVERY.find((e) => e.hours === w.every)?.label || 'Every day'} · ${w.lastCheck ? `checked ${ago(w.lastCheck)}` : 'not checked yet'}`}
             </Text>
           </View>
           </Pressable>

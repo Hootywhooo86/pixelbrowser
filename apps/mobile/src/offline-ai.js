@@ -86,7 +86,7 @@ export function OfflineAIForm({ onDone }) {
 
   return (
     <PCard>
-      <Label>AI on my computer (wi-fi)</Label>
+      <Label>Over your Wi-Fi</Label>
       <Note>Private and free: Bitter uses a model running on your own computer. Your phone and computer need to be on the same Wi-Fi.</Note>
       <View style={[f.actions, { marginTop: 6 }]}>
         {Object.entries(LOCAL_AI).map(([id, k]) => (
