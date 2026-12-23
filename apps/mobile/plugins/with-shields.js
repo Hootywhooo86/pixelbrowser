@@ -26,6 +26,7 @@ ${MARK}
 // Forwards to expo.modules.bitshields.BitShields if the app includes it. When
 // something goes wrong there, every call here falls back to the careful answer.
 
+import android.content.Context;
 import android.net.Uri;
 import android.os.Message;
 import android.util.Log;
@@ -36,12 +37,13 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
+import com.facebook.react.uimanager.ThemedReactContext;
 import java.lang.reflect.Method;
 
 final class BitShieldsHook {
   private static boolean looked = false;
   private static Class<?> target;
-  private static Method created, pageStarted, intercept, download, createWindow, makePrivate, cookieFor, httpAuth, permission, permissionCanceled, location, locationCanceled;
+  private static Method created, pageStarted, intercept, download, createWindow, makePrivate, cookieFor, httpAuth, permission, permissionCanceled, location, locationCanceled, tabContext, setDark, restoreTab, pageFinished, rendererGone, closing;
 
   /** Set (on the main thread) while a private tab's WebView is being made: see RNCWebViewManager. */
   static boolean nextIsPrivate = false;
@@ -71,12 +73,49 @@ final class BitShieldsHook {
     permissionCanceled = find("onPermissionCanceled", PermissionRequest.class);
     location = find("onLocationRequest", WebView.class, String.class, GeolocationPermissions.Callback.class);
     locationCanceled = find("onLocationCanceled", WebView.class);
+    tabContext = find("tabContext", Context.class);
+    setDark = find("setDark", WebView.class, boolean.class);
+    restoreTab = find("restoreTab", WebView.class, String.class);
+    pageFinished = find("onPageFinished", WebView.class);
+    rendererGone = find("onRendererGone", WebView.class);
+    closing = find("onClosing", WebView.class);
   }
 
   static void created(WebView view) {
     lookUp();
     if (created == null) return;
     try { created.invoke(null, view); } catch (Throwable ignored) {}
+  }
+
+  /** The same screen, with a theme that can be switched to dark for this tab. */
+  static ThemedReactContext tabContext(ThemedReactContext context) {
+    lookUp();
+    if (tabContext == null) return context;
+    try { return new ThemedReactContext(context.getReactApplicationContext(), (Context) tabContext.invoke(null, context), context.getModuleName(), context.getSurfaceId()); } catch (Throwable e) { return context; }
+  }
+
+  static void setDark(WebView view, boolean on) {
+    lookUp();
+    if (setDark == null) return;
+    try { setDark.invoke(null, view, on); } catch (Throwable ignored) {}
+  }
+
+  /** True: the tab's history is back, so its first address must not be loaded again. */
+  static boolean restoreTab(WebView view, String url) {
+    lookUp();
+    if (restoreTab == null || url == null) return false;
+    try { return Boolean.TRUE.equals(restoreTab.invoke(null, view, url)); } catch (Throwable ignored) { return false; }
+  }
+
+  static void pageFinished(WebView view) { tell(pageFinished, view); }
+
+  static void rendererGone(WebView view) { tell(rendererGone, view); }
+
+  static void closing(WebView view) { tell(closing, view); }
+
+  private static void tell(Method method, WebView view) {
+    if (method == null || view == null) return;
+    try { method.invoke(null, view); } catch (Throwable ignored) {}
   }
 
   static void pageStarted(WebView view, String url) {
@@ -332,6 +371,10 @@ const RNC_WEB_VIEW = [
         if (!bitRefuse()) super.loadDataWithBaseURL(baseUrl, data, mimeType, encoding, historyUrl);
     }`,
   ],
+  [
+    '    protected void cleanupCallbacksAndDestroy() {\n',
+    '    protected void cleanupCallbacksAndDestroy() {\n        // Last chance to remember where this tab was.\n        BitShieldsHook.closing(this);\n',
+  ],
   [{ from: '    @Override\n    public ActionMode startActionMode(ActionMode.Callback callback, int type) {\n', to: '\n      }, type);\n    }\n' }, SELECTION_MENU],
   [
     '                RNCWebView.this.onMessage(message.getData(), sourceOrigin.toString());',
@@ -358,6 +401,18 @@ const RNC_WEB_VIEW = [
 // everything whenever a private tab opens. Give private tabs their own cookie
 // jar (a WebView profile) instead, and never touch the shared one.
 const MANAGER_IMPL = [
+  ['        return RNCWebView(context)\n', '        return RNCWebView(BitShieldsHook.tabContext(context))\n'],
+  [
+    '            loadSource(viewWrapper, source)\n',
+    `            // A tab that was here before gets its history back instead (nativeID says which tab).
+            val bitUri = if (source.hasKey("uri")) source.getString("uri") else null
+            if (!BitShieldsHook.restoreTab(viewWrapper.webView, bitUri)) loadSource(viewWrapper, source)
+`,
+  ],
+  [
+    { from: '        // Only Android 10+ support dark mode\n', to: 'DARK_STRATEGY_PREFER_WEB_THEME_OVER_USER_AGENT_DARKENING\n                )\n            }\n        }\n' },
+    '        // Android ignores the setting this used to change (since targetSdk 33).\n        BitShieldsHook.setDark(view, enabled)\n',
+  ],
   [
     '        // Remove all previous cookies\n        CookieManager.getInstance().removeAllCookies(null);',
     `        ${MARK}
@@ -438,6 +493,8 @@ const CHROME_CLIENT = [
 ]
 
 const CLIENT = [
+  ['        super.onPageFinished(webView, url);\n', '        super.onPageFinished(webView, url);\n        BitShieldsHook.pageFinished(webView);\n'],
+  ['        super.onRenderProcessGone(webView, detail);\n', '        super.onRenderProcessGone(webView, detail);\n        BitShieldsHook.rendererGone(webView);\n'],
   [
     'super.onPageStarted(webView, url, favicon);',
     `super.onPageStarted(webView, url, favicon);\n      ${MARK}\n      BitShieldsHook.pageStarted(webView, url);`,

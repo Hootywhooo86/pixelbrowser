@@ -15,7 +15,7 @@ class BitShieldsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("BitShields")
 
-    Events("onDownload", "onOpenTab", "onPopupBlocked", "onSitePermission", "onMediaControl", "onPipChanged")
+    Events("onDownload", "onOpenTab", "onPopupBlocked", "onSitePermission", "onMediaControl", "onPipChanged", "onLongPress")
 
     OnCreate {
       BitShields.currentActivity = activity
@@ -68,6 +68,9 @@ class BitShieldsModule : Module() {
 
     // Home pressed while a video is full screen (Android below 12) -> PiP.
     OnUserLeavesActivity { BitMedia.onUserLeave(appContext.currentActivity) }
+
+    // Android may end the app any time after this.
+    OnActivityEntersBackground { BitTabs.saveAll() }
 
     // Leaving with Back on the last screen (the app closes): stop all media
     // and the background-play notification.
@@ -144,7 +147,52 @@ class BitShieldsModule : Module() {
 
     OnStopObserving("onSitePermission") { BitPermissions.listener = null }
 
+    // ---------- long-press on links and images ----------
+
+    // {tab, private, page, link, text, image}. While nobody listens, WebView handles the press.
+    OnStartObserving("onLongPress") { BitLongPress.listener = { sendEvent("onLongPress", it) } }
+
+    OnStopObserving("onLongPress") { BitLongPress.listener = null }
+
+    // ---------- tabs that keep their place ----------
+
+    Function("forgetTab") { key: String -> appContext.reactContext?.let { BitTabs.forget(it, key) } }
+
+    Function("keepTabs") { keys: List<String> -> appContext.reactContext?.let { BitTabs.keepOnly(it, keys) } }
+
+    // Resolves true once nothing is left on disk.
+    AsyncFunction("clearTabs") { promise: expo.modules.kotlin.Promise ->
+      val ctx = appContext.reactContext
+      if (ctx == null) promise.resolve(false) else BitTabs.clear(ctx) { promise.resolve(it) }
+    }
+
+    // ---------- dark websites ----------
+
+    Function("darkSitesSupported") { BitDark.supported() }
+
+    // ---------- home screen widget ----------
+
+    // Is this voice search link from our own widget? See BitWidget.
+    Function("isWidgetKey") { key: String -> appContext.reactContext?.let { key == BitWidget.key(it) } ?: false }
+
     // ---------- downloads ----------
+
+    // The phone's Downloads folder: a content:// address, or null when it can't.
+    AsyncFunction("publishDownload") { path: String, name: String, mime: String ->
+      appContext.reactContext?.let { BitDownloads.publish(it, path, name, mime) }
+    }
+
+    AsyncFunction("unpublishDownload") { uri: String -> appContext.reactContext?.let { BitDownloads.unpublish(it, uri) } ?: false }
+
+    Function("downloadNotesAllowed") { appContext.reactContext?.let { BitDownloads.allowed(it) } ?: false }
+
+    Function("downloadNote") { id: String, name: String, state: String, progress: Int ->
+      appContext.reactContext?.let { BitDownloads.note(it, id, name, state, progress) } ?: false
+    }
+
+    Function("clearDownloadNote") { id: String -> appContext.reactContext?.let { BitDownloads.clearNote(it, id) } }
+
+    Function("clearRunningDownloadNotes") { appContext.reactContext?.let { BitDownloads.clearRunning(it) } }
 
     // The Cookie header a normal or private tab would send to exactly this address.
     Function("cookieFor") { url: String, private: Boolean -> BitProfiles.cookieFor(url, private) }

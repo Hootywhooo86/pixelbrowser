@@ -182,7 +182,29 @@ object BitShields {
     views[view] = null
     applyDocStart(view)
     BitMedia.enablePasskeys(view)
+    BitLongPress.attach(view)
   }
+
+  // Dark websites (see BitDark) and tabs that keep their place (see BitTabs).
+
+  /** The context to make a tab's WebView with. */
+  @JvmStatic
+  fun tabContext(base: Context): Context = BitDark.TabContext(base)
+
+  @JvmStatic
+  fun setDark(view: WebView, on: Boolean) = BitDark.set(view, on)
+
+  @JvmStatic
+  fun restoreTab(view: WebView, url: String): Boolean = BitTabs.restore(view, url)
+
+  @JvmStatic
+  fun onPageFinished(view: WebView) = BitTabs.onPageFinished(view)
+
+  @JvmStatic
+  fun onRendererGone(view: WebView) = BitTabs.onGone(view)
+
+  @JvmStatic
+  fun onClosing(view: WebView) = BitTabs.onClosing(view)
 
   @JvmStatic
   fun onPageStarted(view: WebView, url: String?) {

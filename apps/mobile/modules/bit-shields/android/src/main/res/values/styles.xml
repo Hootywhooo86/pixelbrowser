@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+  <!-- Laid over the screen's own theme for web pages shown dark (BitDark). It's
+       how WebView decides whether an app is dark. -->
+  <style name="BitWebDark">
+    <item name="android:isLightTheme" tools:targetApi="29">false</item>
+  </style>
+</resources>
