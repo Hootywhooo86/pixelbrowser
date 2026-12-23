@@ -207,6 +207,7 @@ const field = () => r.root.findAll((n) => n.props.accessibilityLabel === 'Addres
   const api = {
     S, store, flush, act, view, ev, root: r.root,
     text: () => JSON.stringify(r.toJSON()),
+    typing: () => !!field(), // the address box is open
     has: (label) => handlers(label).length > 0,
     press: async (label) => { const h = handlers(label)[0]; if (!h) throw new Error(`no button ${label}`); await act(async () => { await h.props.onPress() }); await flush() },
     // Typing without pressing Go, for the suggestions.

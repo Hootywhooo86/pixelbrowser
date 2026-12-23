@@ -393,7 +393,7 @@ test('typing suggests pages you know; tapping one opens it, or goes to its tab',
   await app.type('lamps')
   await app.press(/^Blue lamps, Open tab/)
   assert.equal(app.view().props.source.uri, 'https://lamps.example/blue')
-  assert.ok(!app.has('Address and search bar'), 'the address bar is put away')
+  assert.ok(!app.typing(), 'the address bar is put away')
 })
 
 test('a private tab is never suggested outside private tabs', async () => {
@@ -437,4 +437,12 @@ test('Devices and Send to device open, and say what to do without sync', async (
   await app.press('Menu')
   await app.press('Devices')
   assert.ok(/Pick up where you left off/.test(app.text()))
+})
+
+test('opening the menu puts the address box away, so the keyboard stays shut afterwards', async () => {
+  await app.event('onOpenTab', { url: A, private: false })
+  await app.type('lam')
+  assert.ok(app.typing())
+  await app.press('Menu')
+  assert.ok(!app.typing())
 })

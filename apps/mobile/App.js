@@ -1516,6 +1516,13 @@ function Browser() {
     if (locked && t.private) return false
     return goBackIn(t.id)
   }
+  // Opening the menu, tabs or Bitter puts the address box away. Left focused, Android
+  // opens the keyboard again, over the bottom buttons, when you come back.
+  useEffect(() => {
+    if (!menuOpen && !tabsOpen && !aiOpen) return
+    Keyboard.dismiss()
+    setEditing(false)
+  }, [menuOpen, tabsOpen, aiOpen])
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => !!onBack.current?.())
     return () => sub.remove()
