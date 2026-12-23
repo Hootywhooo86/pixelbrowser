@@ -176,7 +176,7 @@ export default function SettingsScreen({ visible, onClose, openUrl, downloadsScr
         {wide ? (
           <View style={{ flex: 1, flexDirection: 'row' }}>
             <ScrollView style={st.pane} contentContainerStyle={[st.body, { paddingBottom: insets.bottom + 40 }]} keyboardShouldPersistTaps="handled">
-              <SettingsList sections={sections} query={query} setQuery={setQuery} page={page} setPage={setPage} />
+              <SettingsList sections={sections} query={query} setQuery={setQuery} page={page} setPage={setPage} onOpenTool={onOpenTool} />
             </ScrollView>
             <ScrollView style={{ flex: 1 }} contentContainerStyle={[st.body, { paddingBottom: insets.bottom + 40 }]} keyboardShouldPersistTaps="handled">
               {page ? <Page id={page} go={go} open={setPage} downloadsScreen={downloadsScreen} onScan={setScanning} /> : <Text style={[st.muted, { marginTop: 24 }]}>Pick a setting on the left.</Text>}
@@ -185,7 +185,7 @@ export default function SettingsScreen({ visible, onClose, openUrl, downloadsScr
         ) : (
           <ScrollView contentContainerStyle={[st.body, { paddingBottom: insets.bottom + 40 }]} keyboardShouldPersistTaps="handled">
             {!page ? (
-              <SettingsList sections={sections} query={query} setQuery={setQuery} page={page} setPage={setPage} />
+              <SettingsList sections={sections} query={query} setQuery={setQuery} page={page} setPage={setPage} onOpenTool={onOpenTool} />
             ) : (
               <Page id={page} go={go} open={setPage} downloadsScreen={downloadsScreen} onScan={setScanning} />
             )}
@@ -207,7 +207,7 @@ export default function SettingsScreen({ visible, onClose, openUrl, downloadsScr
   )
 }
 
-function SettingsList({ sections, query, setQuery, page, setPage }) {
+function SettingsList({ sections, query, setQuery, page, setPage, onOpenTool }) {
   return (
     <>
       <Field value={query} onChangeText={setQuery} placeholder="Search settings" accessibilityLabel="Search settings" />

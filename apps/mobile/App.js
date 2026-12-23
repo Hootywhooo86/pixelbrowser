@@ -3,7 +3,7 @@
 // the same Comet-style AI and encrypted sync as the desktop app.
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { View, TextInput, Text, Pressable, StyleSheet, Platform, Linking, Alert, ToastAndroid, Modal, ScrollView, AppState, Dimensions, Animated, Image, useWindowDimensions } from 'react-native'
+import { View, TextInput, Text, Pressable, StyleSheet, Platform, Linking, Alert, ToastAndroid, Modal, ScrollView, AppState, BackHandler, Keyboard, Dimensions, Animated, Image, useWindowDimensions } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 import { useFonts } from 'expo-font'
 import { WebView } from 'react-native-webview'
@@ -14,7 +14,7 @@ import { captureRef } from 'react-native-view-shot'
 import * as Crypto from 'expo-crypto'
 import { requireOptionalNativeModule } from 'expo'
 import { looksLikeQuestion, isAllowedUrl, searchUrlFor } from '@pixelbrowser/ai-core'
-import { loadStore, getState, putRecord, addHistory, useStore, update, liveRecords } from './src/store'
+import { loadStore, getState, putRecord, putRecords, addHistory, useStore, update, flushStore, storeProblem, storeReadOnly, startFreshStore, onStoreChange } from './src/store'
 import { setAIEnabled, session } from './src/ai'
 import { checkForAppUpdate } from './src/updates'
 import { startSync } from './src/sync'
@@ -35,7 +35,7 @@ import { getSite, setSite, DESKTOP_UA, DESKTOP_FIT_JS, permissionsJS, permission
 import { translateRequest, translateUrl, savePageAsPdf, printPage, GET_HTML_SCRIPT } from './src/page-tools'
 import { fillBusinessJS } from './src/formfill'
 import { installCrashHandler } from './src/crash'
-import { CAPTURE_LOGIN_JS, autofillJS, findLogins, saveLogin, hasLogin, startPasswordSync, unlock } from './src/passwords'
+import { CAPTURE_LOGIN_JS, autofillJS, HAS_LOGIN_FIELD_JS, findLogins, saveLogin, hasLogin, startPasswordSync, unlock } from './src/passwords'
 import { emit } from './src/events'
 import { initShields, useShieldsScript, siteScript, isBlocked, handleShieldsMessage, useBlockedCount, notePageLoaded, siteShieldsOn, setSiteShields } from './src/shields'
 import { initPhishing, isDangerous, allowOnce } from './src/phishing'
@@ -81,6 +81,11 @@ import SharingScreen from './src/SharingScreen'
 import DangerScreen from './src/DangerScreen'
 import QrSheet from './src/QrSheet'
 import { cleanUrl, DE_AMP_JS } from '@pixelbrowser/shields-core'
+import { hostOf, isWeb, originOf, sameAddress, typedAddress } from './src/browser/address'
+import { decide } from './src/browser/navigation-policy'
+import { checkMessage } from './src/browser/messages'
+import { classifyError, errorText } from './src/browser/load-errors'
+import { setProgress, useProgress } from './src/browser/progress'
 import { noteVisit, forgetsOnClose, forgetClosedSites, CLEAR_PAGE_STORAGE_JS, hiddenElementsJS, addHidden, PICKER_JS, addToHomeScreen, homeScreenSupported, isHomeShortcut } from './src/site-tools'
 
 const LOGO = require('./assets/logo.png') // the Bit Globe (scripts/make-icons.py)
@@ -90,6 +95,7 @@ let warnedPrivate = false
 
 // New tabs open the pixel new tab page unless a homepage is set.
 const homeUrl = () => getState().homepage || NEW_TAB_URL
+const httpOnlyHost = (url) => (getState().httpOnlyHosts || []).includes(hostOf(url).replace(/^www\./, ''))
 
 /** Search with the engine chosen in Settings (its no-AI version when the AI slider is off). */
 const searchFor = (query, aiEnabled) => searchUrlFor(getState().searchEngine, query, { aiEnabled, customUrl: getState().customSearchUrl })
@@ -97,31 +103,24 @@ const searchFor = (query, aiEnabled) => searchUrlFor(getState().searchEngine, qu
 function normalizeInput(input, aiEnabled = true) {
   const text = String(input || '').trim()
   if (!text) return homeUrl()
-  if (/^https?:\/\//i.test(text)) return text
-  if (/^[^\s]+\.[^\s]{2,}$/.test(text)) return `https://${text}`
-  return searchFor(text, aiEnabled)
+  return typedAddress(text)?.url || searchFor(text, aiEnabled)
 }
 
-const newTab = (url = homeUrl(), opts = {}) => ({ id: nextTabId++, url, source: url, title: 'New tab', loading: true, canGoBack: false, canGoForward: false, private: !!opts.private, space: opts.space || getState().activeSpace || 'personal' })
+// nav is the last address the app sent the tab to. Its number goes up every
+// time, so asking for the same address twice still loads it.
+// opener: the tab that opened this one (Back returns to it).
+const newTab = (url = homeUrl(), opts = {}) => ({ id: nextTabId++, url, nav: { uri: url, n: 0 }, gen: 0, opener: opts.opener ?? null, title: 'New tab', loading: url !== NEW_TAB_URL, error: null, canGoBack: false, canGoForward: false, private: !!opts.private, space: opts.space || getState().activeSpace || 'personal' })
 
 // Tabs from last time: everything (Settings → Tabs → Reopen my tabs, on by
 // default) or just the pinned ones. Private tabs are never saved.
 function restoredTabs() {
   const s = getState()
-  const saved = (s.savedTabs || []).filter((t) => t?.url && (s.restoreTabs !== false || t.pinned))
+  const saved = (s.savedTabs || []).filter((t) => t?.url && ((s.restoreTabs !== false && !s.closeTabsOnExit) || t.pinned))
   if (!saved.length) return [newTab()]
   const list = saved.map((t) => ({ ...newTab(t.url, { space: t.space }), title: t.title || t.url, pinned: !!t.pinned, group: t.group || null, loading: false }))
   // Every launch starts on a fresh homepage; the old tabs wait in the tab grid.
   if (s.startOnHome !== false) list.push(newTab())
   return list
-}
-
-const hostOf = (url) => {
-  try {
-    return new URL(url).host
-  } catch {
-    return ''
-  }
 }
 
 // Phones stay upright; tablets and Chromebooks turn freely.
@@ -148,13 +147,22 @@ const BROWSER_UA = (() => {
   }
 })()
 // Private tabs keep their own cookie jar (cleared here) where the phone supports it.
-const clearPrivateData = () => {
+const clearPrivateData = async () => {
   try {
-    return !!nativeWeb?.clearPrivateData?.()
+    return !!(await nativeWeb?.clearPrivateData?.())
   } catch {
     return false
   }
 }
+// Camera, microphone and location questions asked by Android itself, by the
+// site that really wants them (older builds ask from a page script instead).
+const nativePermissions = (() => {
+  try {
+    return !!nativeWeb?.nativePermissions?.()
+  } catch {
+    return false
+  }
+})()
 const privateJarSupported = (() => {
   try {
     return Platform.OS !== 'android' || !!nativeWeb?.privateProfileSupported?.()
@@ -228,7 +236,7 @@ const TRACKER_PAGE = /^https?:\/\/(www\.|m\.)?(imdb\.com\/title\/tt\d+|themovied
 
 export default function App() {
   const [ready, setReady] = useState(false)
-  const [fontsLoaded] = useFonts({ [PIXEL_FONT]: require('./assets/fonts/PressStart2P-Regular.ttf') })
+  const [fontsLoaded, fontError] = useFonts({ [PIXEL_FONT]: require('./assets/fonts/PressStart2P-Regular.ttf') })
 
   useEffect(() => {
     loadStore().then(() => {
@@ -248,13 +256,15 @@ export default function App() {
 
   return (
     <SafeAreaProvider style={{ backgroundColor: C.bg }}>
-      {!ready || !fontsLoaded ? <View style={{ flex: 1, backgroundColor: C.bg }} /> : <Browser />}
+      {!ready || !(fontsLoaded || fontError) ? <View style={{ flex: 1, backgroundColor: C.bg }} /> : <Browser />}
     </SafeAreaProvider>
   )
 }
 
 function Browser() {
-  useStore((s) => s.deviceName)
+  useStore((s) => s.siteSettings)
+  useStore((s) => s.kids)
+  useStore((s) => s.shields?.siteOff)
   const aiEnabled = useStore((s) => s.aiEnabled)
   const textZoom = useStore((s) => s.textZoom || 100)
   const autoplay = useStore((s) => s.autoplay || 'muted')
@@ -303,7 +313,10 @@ function Browser() {
   const [kidsBlocked, setKidsBlocked] = useState(null)
   const [danger, setDanger] = useState(null) // { tabId, url, host, list }: phishing warning over the tab
   const [qr, setQr] = useState(null) // 'show' | 'scan'
-  const cleaned = useRef({}) // tab id -> { from, at }: links we cleaned, so a site that insists isn't looped
+  const [popup, setPopup] = useState(null) // { tabId, url }: a pop-up that opened without a tap
+  const lastLoad = useRef({}) // tab id -> { url, at }: the last address asked for, so rewrites can't loop
+  const crashes = useRef({}) // tab id -> when its page last crashed
+  const stuckTimers = useRef({}) // tab id -> timer that ends a load nobody is answering
   const kids = useKids()
   useEffect(() => onPipChanged(setPip), [])
   useEffect(() => onMediaControl((a) => mediaTab.current && views.current[mediaTab.current]?.injectJavaScript(a === 'play' ? RESUME_JS : PAUSE_ALL_JS)), [])
@@ -317,23 +330,35 @@ function Browser() {
       // A pop-up for a phone number, email or app link (Google's Call button): open that app.
       if (!/^https?:/i.test(e.url)) return openExternal(e.url)
       logDownloadEvent('new window → tab', e.url)
-      openTab(e.url, { private: !!tabsRef.current.find((t) => t.id === activeRef.current)?.private })
+      const from = tabsRef.current.find((t) => t.id === activeRef.current)
+      openTab(e.url, { private: e.private ?? !!from?.private, opener: from?.id })
+    })
+    const popSub = nativeWeb?.addListener?.('onPopupBlocked', (e) => {
+      if (/^https?:/i.test(e?.url || '')) setPopup({ tabId: activeRef.current, url: e.url })
+    })
+    const permSub = nativeWeb?.addListener?.('onSitePermission', ({ host, ...answers } = {}) => {
+      const patch = Object.fromEntries(Object.entries(answers).filter(([k, v]) => ['camera', 'microphone', 'location'].includes(k) && ['allow', 'block'].includes(v)))
+      if (host && Object.keys(patch).length) setSite(host, patch)
     })
     const sub = nativeWeb?.addListener?.('onDownload', (e) => {
       logDownloadEvent(`file from site (${e.mimetype || 'unknown type'})`, e.url)
       let filename = guessFilename(e.url, e.contentDisposition)
       if (/pdf/i.test(e.mimetype || '') && !/\.pdf$/i.test(filename)) filename += '.pdf'
       toast(`Opening ${filename}`)
-      startDownload({ url: e.url, filename, mimeType: e.mimetype || undefined, cookie: e.cookie, userAgent: e.userAgent, referer: e.pageUrl }).then((item) => {
-        if (item?.status === 'failed') return Alert.alert('Download failed', item.error)
-        if (item?.status !== 'done') return
-        if (isPdf(item)) openPdf(item)
-        else toast(`Downloaded ${item.filename}. Open it from Menu > Downloads.`)
-      })
+      // The page isn't coming: this address was a file. A tab opened just for
+      // it closes again, so you don't end up on an empty white page.
+      const t = tabsRef.current.find((x) => x.loading && (sameAddress(x.nav.uri, e.url) || sameAddress(x.url, e.url))) || tabsRef.current.find((x) => x.id === activeRef.current && x.loading)
+      if (t) {
+        stopWaiting(t.id)
+        if (!t.shown && t.opener != null) closeTab(t.id)
+      }
+      startDownload({ url: e.url, filename, mimeType: e.mimetype || undefined, cookie: e.cookie, userAgent: e.userAgent, referer: e.pageUrl, private: !!e.private }).then(downloaded).catch(downloadFailed)
     })
     return () => {
       sub?.remove?.()
       tabSub?.remove?.()
+      popSub?.remove?.()
+      permSub?.remove?.()
     }
   }, [])
   const [find, setFind] = useState(null) // { index, total } while the find bar is open
@@ -377,12 +402,107 @@ function Browser() {
   const lastScrollY = useRef(0)
 
   const active = tabs.find((t) => t.id === activeId) || tabs[0]
-  const patchTab = (id, patch) => setTabs((list) => list.map((t) => (t.id === id ? { ...t, ...patch } : t)))
+  const patchTab = (id, patch) =>
+    setTabs((list) => {
+      const i = list.findIndex((t) => t.id === id)
+      if (i < 0 || Object.keys(patch).every((k) => Object.is(list[i][k], patch[k]))) return list // nothing changed: don't redraw
+      const next = [...list]
+      next[i] = { ...list[i], ...patch }
+      return next
+    })
+
+  // ---------- loading pages ----------
+
+  // The page finished, failed or turned out to be a file.
+  const stopWaiting = (id) => {
+    clearTimeout(stuckTimers.current[id])
+    delete stuckTimers.current[id]
+    setProgress(id, null)
+    patchTab(id, { loading: false })
+  }
+  // Something is happening. If nothing more is heard for a while, the bar
+  // stops by itself, so the Reload button always comes back.
+  const keepWaiting = (id) => {
+    clearTimeout(stuckTimers.current[id])
+    stuckTimers.current[id] = setTimeout(() => stopWaiting(id), 30000)
+  }
+  // Every page the app opens goes through here, also the one you're on already.
+  const loadInTab = (id, url) => {
+    const t = tabsRef.current.find((x) => x.id === id)
+    if (!t) return
+    lastLoad.current[id] = { url, at: Date.now() }
+    delete historyWait.current[id]
+    if (url === NEW_TAB_URL) {
+      stopWaiting(id)
+      return setTabs((list) => list.map((x) => (x.id === id ? { ...x, url, title: 'New tab', nav: { uri: url, n: x.nav.n + 1 }, loading: false, error: null, canGoBack: false, canGoForward: false } : x)))
+    }
+    setProgress(id, 0.05)
+    keepWaiting(id)
+    const again = !!views.current[id] && t.url !== NEW_TAB_URL && sameAddress(t.url, url)
+    setTabs((list) => list.map((x) => (x.id === id ? { ...x, url, loading: true, error: null, nav: again && !x.error ? x.nav : { uri: url, n: x.nav.n + 1 } } : x)))
+    if (again && !t.error) return views.current[id].reload()
+    // Android ignores an address the web view thinks it already shows (for
+    // example after an error). If nothing starts, reload.
+    if (again) {
+      const n = (heard.current[id] = (heard.current[id] || 0) + 1)
+      setTimeout(() => heard.current[id] === n && views.current[id]?.reload(), 1200)
+    }
+  }
+  const heard = useRef({}) // tab id -> counter, bumped by every sign of life from its page
+  const historyWait = useRef({}) // tab id -> { url, title } waiting to be saved once the page really loaded
+  const reloadTab = (id) => {
+    const t = tabsRef.current.find((x) => x.id === id)
+    if (!t || t.url === NEW_TAB_URL) return
+    loadInTab(id, t.error?.url || t.url)
+  }
+  const stopTab = (id) => {
+    views.current[id]?.stopLoading()
+    stopWaiting(id)
+  }
+  // Back: the previous page, then the tab that opened this one, then home.
+  // Returns false when there's nowhere left to go.
+  const goBackIn = (id) => {
+    const t = tabsRef.current.find((x) => x.id === id)
+    if (!t || t.url === NEW_TAB_URL) return false
+    if (t.canGoBack && views.current[id]) {
+      patchTab(id, { error: null })
+      views.current[id].goBack()
+      return true
+    }
+    if (t.opener != null && tabsRef.current.some((x) => x.id === t.opener) && !t.pinned) {
+      closeTab(id) // lands on the opener
+      return true
+    }
+    if (t.pinned || t.outside) return false
+    loadInTab(id, homeUrl() === t.url ? NEW_TAB_URL : homeUrl())
+    return true
+  }
+
+  const downloadFailed = (e) => Alert.alert('Download failed', e?.message || 'The file could not be saved.')
+  const downloaded = (item) => {
+    if (item?.status === 'failed') return downloadFailed({ message: item.error })
+    if (item?.status !== 'done') return
+    if (isPdf(item)) openPdf(item)
+    else toast(`Downloaded ${item.filename}. Open it from Menu > Downloads.`)
+  }
+
+  // Kids mode and phishing checks for addresses the app opens itself.
+  const checkUrl = (url) => {
+    if (!isWeb(url)) return { url }
+    const k = kidsCheck(url)
+    if (k.blocked) return { kids: true }
+    const next = k.redirect || url
+    const risky = isDangerous(next)
+    return risky ? { risky } : { url: cleanLink(next) }
+  }
 
   const openTab = (url, opts) => {
-    const risky = url && isDangerous(url)
-    const tab = newTab(risky ? homeUrl() : url ? cleanLink(url) : url, opts)
-    if (risky) setTimeout(() => setDanger({ tabId: tab.id, url, ...risky }), 0)
+    const ok = url ? checkUrl(url) : { url }
+    const tab = newTab(ok.url || homeUrl(), opts)
+    if (opts?.outside) tab.outside = true
+    if (tab.loading) keepWaiting(tab.id)
+    if (ok.risky) setTimeout(() => setDanger({ tabId: tab.id, url, ...ok.risky }), 0)
+    if (ok.kids) setTimeout(() => setKidsBlocked({ tabId: tab.id, host: hostOf(url) }), 0)
     setTabs((list) => [...list, tab])
     setActiveId(tab.id)
     if (!tab.private) emit('tab.opened')
@@ -394,13 +514,21 @@ function Browser() {
     return tab.id
   }
 
+  // Everything remembered about a tab goes with it.
+  const dropTab = (id) => {
+    clearTimeout(stuckTimers.current[id])
+    setProgress(id, null)
+    for (const m of [views, stuckTimers, lastLoad, crashes, heard, historyWait]) delete m.current[id]
+    setThumbs(({ [id]: _gone, ...rest }) => rest)
+  }
+
   const closeTab = (id) => {
     if (!tabsRef.current.find((t) => t.id === id)?.pinned) rememberClosed(tabsRef.current.find((t) => t.id === id))
     if (tabsRef.current.find((t) => t.id === id)?.pinned) return toast('Pinned tab: unpin it first to close it')
     const list = tabsRef.current.filter((t) => t.id !== id)
     if (tabsRef.current.find((t) => t.id === id)?.private && !list.some((t) => t.private)) setTimeout(clearPrivateData, 300)
     forgetAfterClose(id, list)
-    delete views.current[id]
+    dropTab(id)
     if (!list.length) {
       const t = newTab()
       setTabs([t])
@@ -408,6 +536,8 @@ function Browser() {
       return
     }
     setTabs(list)
+    const opener = tabsRef.current.find((t) => t.id === id)?.opener
+    if (activeRef.current === id && list.some((t) => t.id === opener)) return setActiveId(opener)
     if (activeRef.current === id) {
       const space = getState().activeSpace || 'personal'
       const same = list.filter((t) => (t.space || 'personal') === space)
@@ -422,7 +552,7 @@ function Browser() {
     const keep = tabsRef.current.filter((t) => !goes(t))
     for (const t of closing) {
       if (!t.private && forgetsOnClose(t.url)) views.current[t.id]?.injectJavaScript(CLEAR_PAGE_STORAGE_JS)
-      delete views.current[t.id]
+      dropTab(t.id)
       rememberClosed(t)
     }
     if (!priv) setTimeout(() => announceForgotten(forgetClosedSites(keepUrls(keep))), 300)
@@ -446,10 +576,10 @@ function Browser() {
   }
 
   const navigate = (id, url) => {
-    const risky = isDangerous(url)
-    if (risky) return setDanger({ tabId: id, url, ...risky })
-    const clean = cleanLink(url)
-    patchTab(id, { source: clean, url: clean, loading: true })
+    const ok = checkUrl(url)
+    if (ok.risky) return setDanger({ tabId: id, url, ...ok.risky })
+    if (ok.kids) return setKidsBlocked({ tabId: id, host: hostOf(url) })
+    loadInTab(id, ok.url)
   }
 
   // "Forget this site when I close it": once no open tab shows the site, its
@@ -503,7 +633,8 @@ function Browser() {
   const panic = () => {
     const wipe = (minutes) => {
       const cutoff = minutes ? Date.now() - minutes * 60000 : new Date().setHours(0, 0, 0, 0)
-      for (const r of liveRecords('history')) if ((r.data?.visitedAt || r.updatedAt) >= cutoff) putRecord('history', r.id, null, { deleted: true })
+      const gone = Object.values(getState().records.history).filter((r) => !r.deleted && (r.data?.visitedAt || r.updatedAt) >= cutoff)
+      if (gone.length) putRecords('history', gone.map((r) => ({ id: r.id, data: null, deleted: true })))
       closeAllTabs({ private: true })
       setThumbs({})
       toast('Private tabs closed and recent history wiped')
@@ -526,6 +657,7 @@ function Browser() {
       if (st !== 'active') {
         flushCookies(true)
         saveTabs()
+        flushStore()
       }
       if (st !== 'active' && getState().privateLock && tabsRef.current.some((t) => t.private)) setLocked(true)
     })
@@ -551,7 +683,7 @@ function Browser() {
           return setActiveId(t.id)
         }
       }
-      openTab(url)
+      openTab(url, { outside: true })
     }
     Linking.getInitialURL().then(open).catch(() => {})
     const sub = Linking.addEventListener('url', (e) => open(e.url))
@@ -565,7 +697,7 @@ function Browser() {
       activeId: () => activeRef.current,
       isLoading: (id) => !!tabsRef.current.find((t) => t.id === id)?.loading,
       navigate: (id, url) => navigate(id, url),
-      goBack: (id) => views.current[id]?.goBack(),
+      goBack: (id) => tabsRef.current.find((t) => t.id === id)?.canGoBack && goBackIn(id),
       openTab: (url) => openTab(url),
       selectTab: (id) => setActiveId(id),
       run: async (id, script) => {
@@ -608,12 +740,12 @@ function Browser() {
     setBarsHidden(!show)
   }
 
-  // Only the current tab and the two before it keep a live page. Older
+  // Only the current tab and the three before it keep a live page. Older
   // normal tabs are put to sleep (no memory, no CPU) and reload where they
   // were when you come back. Private tabs stay live, since they can't be
   // restored. Hidden live tabs have their videos and sounds paused.
   const recent = useRef([])
-  recent.current = [activeId, ...recent.current.filter((id) => id !== activeId && tabs.some((t) => t.id === id))].slice(0, 3)
+  recent.current = [activeId, ...recent.current.filter((id) => id !== activeId && tabs.some((t) => t.id === id))].slice(0, 4)
   const [awake, setAwake] = useState([]) // sleeping tabs Bitter woke up to read
   const live = [...recent.current, ...awake]
   useEffect(() => {
@@ -652,13 +784,19 @@ function Browser() {
     ])
   }
 
+  // Offer a saved login, only for the site the tab is really on. The offer
+  // remembers that site and goes away as soon as the tab leaves it.
+  const offerLogin = async (id, url) => {
+    const origin = originOf(url)
+    if (!origin) return
+    const list = await findLogins(url).catch(() => null)
+    const now = tabsRef.current.find((t) => t.id === id)
+    if (list?.length && now && originOf(now.url) === origin) setFillOffer({ tabId: id, login: list[0], origin })
+  }
+
   const onMessage = (tab) => (event) => {
-    let msg
-    try {
-      msg = JSON.parse(event.nativeEvent.data)
-    } catch {
-      return
-    }
+    tab = tabsRef.current.find((x) => x.id === tab.id) || tab
+    const msg = checkMessage(event.nativeEvent.data, { pageUrl: tab.url, isMainFrame: event.nativeEvent.isMainFrame })
     if (!msg) return
     if (handleShieldsMessage(msg, tab.url)) return
     if (msg.__bitConsent) return
@@ -667,6 +805,7 @@ function Browser() {
     // and open it in the viewer (Print / Save / Share from there).
     if (msg.__bitPrintHtml) {
       const { html, base } = msg.__bitPrintHtml
+      if (base && !isWeb(base)) return
       const withBase = /<base\s/i.test(html) ? html : html.replace(/<head[^>]*>/i, (m) => `${m}<base href="${String(base).replace(/"/g, '')}">`)
       toast('Making a PDF of your label…')
       savePageAsPdf(async () => ({ html: withBase, title: 'Shipping label', url: base })).catch((e) => Alert.alert('Label', e.message))
@@ -681,7 +820,7 @@ function Browser() {
     if (msg.__bitImage) {
       return Alert.alert('Save image?', msg.__bitImage.alt || '', [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Save', onPress: () => saveMedia(msg.__bitImage, tab.url).then((i) => (i?.status === 'failed' ? Alert.alert('Download failed', i.error) : toast('Image saved to Downloads'))) },
+        { text: 'Save', onPress: () => saveMedia(msg.__bitImage, tab.url).then((i) => (i?.status === 'failed' ? Alert.alert('Download failed', i.error) : toast('Image saved. Find it in Menu > Downloads.'))).catch(downloadFailed) },
       ])
     }
     if (msg.__bitSleepEnded) return sleepEnded()
@@ -705,19 +844,18 @@ function Browser() {
     // Files the page hands over (labels, invoices, blob: and data: downloads).
     if (msg.__bitFile) {
       if (msg.__bitFile.index === 0) toast(`Downloading ${msg.__bitFile.name}`)
-      receiveChunk(msg).then((item) => {
-        if (!item) return
-        if (item.status === 'failed') return Alert.alert('Download failed', item.error)
-        isPdf(item) ? openPdf(item) : toast(`Downloaded ${item.filename}. Open it from Menu > Downloads.`)
-      })
+      receiveChunk(msg, { private: !!tab.private })
+        .then((item) => item && (item.status === 'failed' ? downloadFailed({ message: item.error }) : isPdf(item) ? openPdf(item) : toast(`Downloaded ${item.filename}. Open it from Menu > Downloads.`)))
+        .catch(downloadFailed)
       return
     }
     if (msg.__bitDownload) {
       const d = msg.__bitDownload
-      return download(d.url, { filename: d.filename || undefined, cookie: d.cookie, referer: d.referer, userAgent: d.userAgent })
+      return download(d.url, { filename: d.filename || undefined, referer: d.referer, userAgent: d.userAgent, private: !!tab.private })
     }
     if (msg.__bitDownloadError) return Alert.alert('Download failed', msg.__bitDownloadError.message)
     if (msg.__bitFullscreen !== undefined) {
+      if (tab.id !== activeRef.current && msg.__bitFullscreen) return
       setAutoPip(!!msg.__bitFullscreen)
       return setVideoFullscreen(!!msg.__bitFullscreen)
     }
@@ -726,7 +864,7 @@ function Browser() {
       return
     }
     if (msg.__bitFind) return tab.id === activeRef.current && setFind(msg.__bitFind)
-    if (msg.__bitPullRefresh) return views.current[tab.id]?.reload()
+    if (msg.__bitPullRefresh) return reloadTab(tab.id)
     if (msg.__bitFilled !== undefined) return toast(msg.__bitFilled ? `Filled ${msg.__bitFilled} fields` : 'No address fields found on this page')
     if (msg.__bitPermission) {
       const { id, kinds, host } = msg.__bitPermission
@@ -743,12 +881,9 @@ function Browser() {
     if (msg.__bitLogin) return offerToSave(tab, msg.__bitLogin)
     if (msg.__bitNeedFill) {
       if (tab.private) return
-      const totp = findTotpFor(msg.__bitNeedFill.url)[0]
-      if (totp) setOtpOffer({ tabId: tab.id, id: totp.id, issuer: totp.issuer })
-      findLogins(msg.__bitNeedFill.url)
-        .then((list) => list?.length && setFillOffer({ tabId: tab.id, login: list[0] }))
-        .catch(() => {})
-      return
+      const totp = findTotpFor(tab.url)[0]
+      if (totp) setOtpOffer({ tabId: tab.id, id: totp.id, issuer: totp.issuer, origin: originOf(tab.url) })
+      return offerLogin(tab.id, tab.url)
     }
     const waiter = msg.__pixel && pending.current.get(msg.__pixel)
     if (!waiter) return
@@ -767,12 +902,7 @@ function Browser() {
     }
     const filename = extra.filename || guessFilename(url)
     toast(`Downloading ${filename}`)
-    startDownload({ url, ...extra, filename }).then((item) => {
-      if (item?.status === 'failed') return Alert.alert('Download failed', item.error)
-      if (item?.status !== 'done') return
-      if (isPdf(item)) openPdf(item)
-      else toast(`Downloaded ${item.filename}. Open it from Menu > Downloads.`)
-    })
+    startDownload({ url, ...extra, filename }).then(downloaded).catch(downloadFailed)
   }
 
 
@@ -790,6 +920,7 @@ function Browser() {
 
   const go = (text) => {
     setEditing(false)
+    Keyboard.dismiss()
     const q = String(text || '').trim()
     if (q.startsWith('>')) {
       const r = firstResult(q, spaceTabs)
@@ -803,6 +934,12 @@ function Browser() {
       setAiOpen(true)
       setAiRequest({ input: question, search: true, includePage: false, nonce: Date.now() })
       return
+    }
+    const typed = typedAddress(q)
+    if (typed?.guessed) {
+      // We added https:// ourselves: if the site only has http, try that next.
+      if (httpOnlyHost(typed.url)) return navigate(active.id, typed.url.replace(/^https:/, 'http:'))
+      noteUpgrade(active.id, typed.url.replace(/^https:/, 'http:'), typed.url)
     }
     navigate(active.id, normalizeInput(q, aiEnabled))
   }
@@ -873,6 +1010,15 @@ function Browser() {
     const u = String(url || '')
     logDownloadEvent('app link', u.slice(0, 200)) // shows in Downloads → troubleshooting log
     if (/^tel:/i.test(u)) return openTel(u)
+    if (nativeWeb?.openAppLink) {
+      let res = null
+      try {
+        res = nativeWeb.openAppLink(u)
+      } catch {}
+      if (res?.opened) return
+      if (/^https?:/i.test(res?.fallback || '')) return navigate(activeRef.current, res.fallback)
+      return toast('No app on this phone opens that link')
+    }
     if (/^intent:/i.test(u)) {
       const m = u.match(/^intent:(\/\/[^#]*)?#Intent;(.*?)(;end;?)?$/i)
       const extras = {}
@@ -958,7 +1104,7 @@ function Browser() {
     const on = !getSite(active.url).desktop
     setSite(active.url, { desktop: on })
     toast(on ? 'Desktop view: pinch to zoom in' : 'Mobile view')
-    setTimeout(() => views.current[active.id]?.reload(), 50)
+    setTimeout(() => reloadTab(active.id), 50)
   }
 
   // Command bar: type ">" in the address bar.
@@ -1047,114 +1193,255 @@ function Browser() {
       if (scrollRun.current > 140) showBars(false)
       else if (scrollRun.current < -70) showBars(true)
     },
-    shouldStart: (req, t) => {
-      if (req.isTopFrame !== false) {
-        const k = kidsCheck(req.url)
-        if (k.redirect) {
-          navigate(t.id, k.redirect)
-          return false
+    shouldStart: (req, tab) => {
+      const t = tabsRef.current.find((x) => x.id === tab.id) || tab
+      const d = decide(req, { kidsCheck, upgradeUrl, isDangerous, cleanLink, isBlocked, looksLikeDownload, nativeDownloads, last: lastLoad.current[t.id], now: Date.now(), pageUrl: t.url })
+      if (d.action === 'allow') {
+        if (d.url) {
+          // Show that the tap worked right away, not when the site answers.
+          lastLoad.current[t.id] = { url: d.url, at: Date.now() }
+          setTimeout(() => {
+            setProgress(t.id, 0.05)
+            keepWaiting(t.id)
+            patchTab(t.id, { loading: true })
+          }, 0)
         }
-        if (k.blocked) {
-          setKidsBlocked({ tabId: t.id, host: hostOf(req.url) })
-          return false
+        return true
+      }
+      // Answer the web view first (it waits for us), then do the work.
+      setTimeout(() => {
+        if (d.action === 'load') loadInTab(t.id, d.url)
+        else if (d.action === 'upgrade') {
+          noteUpgrade(t.id, d.from, d.url)
+          loadInTab(t.id, d.url)
+        } else if (d.action === 'kids') setKidsBlocked({ tabId: t.id, host: hostOf(d.url) })
+        else if (d.action === 'danger') setDanger({ tabId: t.id, url: d.url, ...d.risky })
+        else if (d.action === 'external') externalFromPage(t, d)
+        else if (d.action === 'fetch') views.current[t.id]?.injectJavaScript(fetchInPageJS(d.url))
+        else if (d.action === 'download') {
+          // Fetch it from inside the page first so the site's sign-in comes along
+          // (e.g. Shippo labels); the page hands it back for a normal download if
+          // it isn't allowed to read it.
+          const view = views.current[t.id]
+          if (view && isWeb(t.url)) view.injectJavaScript(fetchInPageJS(d.url))
+          else download(d.url, { private: !!t.private })
         }
-        // HTTPS upgrade: try the secure version first (falls back if it fails).
-        const up = upgradeUrl(req.url)
-        if (up) {
-          noteUpgrade(t.id, req.url, up)
-          navigate(t.id, up)
-          return false
-        }
-      }
-      // Phishing and malware sites (checked on the phone against downloaded lists).
-      const risky = req.isTopFrame !== false && isDangerous(req.url)
-      if (risky) {
-        setDanger({ tabId: t.id, url: req.url, ...risky })
-        return false
-      }
-      // Clean links (tracking tags, AMP, redirect trackers). If the site sends
-      // us straight back to the tracked address, let it have its way.
-      if (req.isTopFrame !== false && /^https?:/i.test(req.url)) {
-        const clean = cleanLink(req.url)
-        const last = cleaned.current[t.id]
-        if (clean !== req.url && !(last && last.from === req.url && Date.now() - last.at < 8000)) {
-          cleaned.current[t.id] = { from: req.url, at: Date.now() }
-          patchTab(t.id, { source: clean, url: clean, loading: true })
-          return false
-        }
-      }
-      if (req.isTopFrame === false && isBlocked(req.url, t.url)) return false
-      // Phone numbers, email, texts, maps, intent: and other app links open their app.
-      if (!/^(https?|about|blob|data|javascript|file):/i.test(req.url)) {
-        openExternal(req.url)
-        return false
-      }
-      if (/^(blob|data):/i.test(req.url)) {
-        views.current[t.id]?.injectJavaScript(fetchInPageJS(req.url))
-        return false
-      }
-      // Android: let the page load it; the web view hands the file to the app
-      // (with the right sign-in cookies) through the onDownload event above.
-      if (nativeDownloads && /^https?:/i.test(req.url)) return true
-      if (looksLikeDownload(req.url)) {
-        // Fetch it from inside the page first so the site's sign-in comes along
-        // (e.g. Shippo labels); the page hands it back for a normal download if
-        // it isn't allowed to read it.
-        const view = views.current[t.id]
-        if (view && /^https?:/i.test(t.url || '')) view.injectJavaScript(fetchInPageJS(req.url))
-        else download(req.url)
-        return false
-      }
-      return true
+      }, 0)
+      return false
     },
     download,
     onNav: (t, nav) => {
-      patchTab(t.id, { url: nav.url, title: nav.title || nav.url, loading: nav.loading, canGoBack: nav.canGoBack, canGoForward: nav.canGoForward })
-      if (!nav.loading && !t.private) addHistory(nav.url, nav.title)
+      const cur = tabsRef.current.find((x) => x.id === t.id)
+      if (!cur || !nav.url) return
+      const moved = originOf(cur.url) !== originOf(nav.url)
+      if (moved) {
+        const gone = (o) => (o?.tabId === t.id ? null : o)
+        setFillOffer(gone)
+        setOtpOffer(gone)
+        setTrackOffer(gone)
+      }
+      patchTab(t.id, { url: nav.url, title: nav.title || nav.url, canGoBack: nav.canGoBack, canGoForward: nav.canGoForward })
       if (!t.private) noteVisit(nav.url)
+      if (!nav.loading && !t.private && isWeb(nav.url)) {
+        // Android reports "finished" just before an error, so wait a moment:
+        // pages that failed don't belong in history.
+        const entry = { url: nav.url, title: nav.title }
+        const waiting = !!historyWait.current[t.id]
+        historyWait.current[t.id] = entry
+        if (!waiting)
+          setTimeout(() => {
+            const e = historyWait.current[t.id]
+            delete historyWait.current[t.id]
+            if (e) addHistory(e.url, e.title)
+          }, 700)
+      }
+    },
+    onProgress: (t, value) => {
+      heard.current[t.id] = (heard.current[t.id] || 0) + 1
+      if (value >= 1) return stopWaiting(t.id)
+      setProgress(t.id, Math.max(0.05, value))
+      keepWaiting(t.id)
     },
     onLoadStart: (t, e) => {
+      const { url, loading } = e.nativeEvent
+      heard.current[t.id] = (heard.current[t.id] || 0) + 1
       // Safety net for loads that skip the check above (restored tabs, redirects).
-      const risky = isDangerous(e.nativeEvent.url)
+      const risky = isDangerous(url)
       if (risky) {
-        views.current[t.id]?.stopLoading()
-        setDanger({ tabId: t.id, url: e.nativeEvent.url, ...risky })
+        stopTab(t.id)
+        setDanger({ tabId: t.id, url, ...risky })
         return
       }
-      const js = siteScript(e.nativeEvent.url)
+      if (kidsCheck(url).blocked) {
+        stopTab(t.id)
+        setKidsBlocked({ tabId: t.id, host: hostOf(url) })
+        return
+      }
+      // A page changing its own address (no real load) also lands here.
+      if (loading) {
+        patchTab(t.id, { loading: true })
+        keepWaiting(t.id)
+        if (t.id === activeRef.current && fullscreenRef.current) setVideoFullscreen(false)
+      }
+      const js = siteScript(url)
       if (js) views.current[t.id]?.injectJavaScript(js)
     },
     onError: (t, e) => {
-      const http = fallbackFor(t.id, e.nativeEvent.url, e.nativeEvent.description, e.nativeEvent.code)
-      if (http) navigate(t.id, http)
+      const { url, description, code } = e.nativeEvent
+      delete historyWait.current[t.id]
+      const http = fallbackFor(t.id, url, description, code)
+      if (http) return loadInTab(t.id, http)
+      const { kind, ignore } = classifyError({ code, description }, { tor: !!getState().torMode })
+      stopWaiting(t.id)
+      if (!ignore) patchTab(t.id, { error: { kind, url, at: Date.now() } })
+    },
+    // Android closed this page's engine to free memory, or it crashed. The
+    // web view can't be used again, so the tab gets a new one.
+    onCrash: (t) => {
+      const again = Date.now() - (crashes.current[t.id] || 0) < 30000
+      crashes.current[t.id] = Date.now()
+      if (t.id === activeRef.current && fullscreenRef.current) setVideoFullscreen(false)
+      stopWaiting(t.id)
+      delete views.current[t.id]
+      recent.current = recent.current.filter((id) => id === activeRef.current || id !== t.id)
+      setTabs((list) => list.map((x) => (x.id === t.id ? { ...x, gen: x.gen + 1, canGoBack: false, canGoForward: false, loading: false, error: again ? { kind: 'crashed', url: x.url, at: Date.now() } : null } : x)))
     },
     onLoadEnd: (t, e) => {
+      const { url, code } = e.nativeEvent
+      if (code !== undefined) return // the end of a failed load; onError has it
       clearUpgrade(t.id)
-      const speed = siteSpeedJS(e.nativeEvent.url)
-      if (speed) views.current[t.id]?.injectJavaScript(speed)
-      const hidden = hiddenElementsJS(e.nativeEvent.url)
-      if (hidden) views.current[t.id]?.injectJavaScript(hidden)
-      if (getState().cleanLinks !== false && siteShieldsOn(e.nativeEvent.url)) views.current[t.id]?.injectJavaScript(DE_AMP_JS)
+      stopWaiting(t.id)
+      patchTab(t.id, { error: null, shown: true })
+      const run = (js) => js && views.current[t.id]?.injectJavaScript(js)
+      run(siteSpeedJS(url))
+      run(hiddenElementsJS(url))
+      if (getState().cleanLinks !== false && siteShieldsOn(url)) run(DE_AMP_JS)
       // Sites set to "always translate".
-      if (!t.private && t.id === activeRef.current && getSite(e.nativeEvent.url).translate) {
+      if (!t.private && t.id === activeRef.current && getSite(url).translate) {
         if (getState().aiEnabled) {
           setAiOpen(true)
           setAiRequest(translateRequest())
         }
       }
-      patchTab(t.id, { loading: false })
-      const js = siteScript(e.nativeEvent.url)
-      if (js) views.current[t.id]?.injectJavaScript(js)
-      notePageLoaded(e.nativeEvent.url)
-      if (!t.private) flushCookies()
+      run(siteScript(url))
+      notePageLoaded(url)
       lastScrollY.current = 0
       if (t.private) return
-      findLogins(e.nativeEvent.url)
-        .then((list) => list?.length && setFillOffer({ tabId: t.id, login: list[0] }))
-        .catch(() => {})
-      views.current[t.id]?.injectJavaScript(DETECT_TRACKING_JS)
+      flushCookies()
+      // Offer the saved password only where there's a box to put it in.
+      browser.run(t.id, HAS_LOGIN_FIELD_JS).then((has) => has && offerLogin(t.id, url), () => {})
+      run(DETECT_TRACKING_JS)
     },
   })
+
+  // A page asked for another app. A tap goes straight there; without one you
+  // get asked, so an ad can't throw you out of the browser. Phone numbers
+  // only ever fill in the dialer, so those always go through.
+  const lastExternal = useRef(0)
+  const externalFromPage = (t, { url, asked }) => {
+    if (Date.now() - lastExternal.current < 1200) return
+    lastExternal.current = Date.now()
+    if (t.id !== activeRef.current) return
+    if (asked !== false || /^tel:/i.test(url)) return openExternal(url)
+    Alert.alert('Open another app?', `${hostOf(t.url) || 'This page'} wants to open another app.`, [
+      { text: 'Stay here', style: 'cancel' },
+      { text: 'Open', onPress: () => openExternal(url) },
+    ])
+  }
+
+  // Android's Back button and swipe.
+  const onBack = useRef(null)
+  onBack.current = () => {
+    const t = tabsRef.current.find((x) => x.id === activeRef.current)
+    if (fullscreenRef.current) {
+      views.current[t.id]?.injectJavaScript('try{document.exitFullscreen&&document.exitFullscreen()}catch(e){};true;')
+      setVideoFullscreen(false)
+      return true
+    }
+    if (editing) {
+      Keyboard.dismiss()
+      setEditing(false)
+      return true
+    }
+    if (find) {
+      closeFind()
+      return true
+    }
+    if (aiOpen) {
+      setAiOpen(false)
+      return true
+    }
+    if (danger?.tabId === t.id) {
+      leaveDanger()
+      return true
+    }
+    if (kidsBlocked?.tabId === t.id) {
+      setKidsBlocked(null)
+      return true
+    }
+    if (locked && t.private) return false
+    return goBackIn(t.id)
+  }
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => !!onBack.current?.())
+    return () => sub.remove()
+  }, [])
+  const leaveDanger = () => {
+    const t = tabsRef.current.find((x) => x.id === danger?.tabId)
+    setDanger(null)
+    // The dangerous page may already be on screen underneath; never show it.
+    if (t && sameAddress(t.url, danger.url) && !goBackIn(t.id)) loadInTab(t.id, NEW_TAB_URL)
+  }
+  const closeFind = () => {
+    views.current[active.id]?.injectJavaScript(clearFindJS)
+    findQuery.current = ''
+    setFind(null)
+  }
+
+  // Leaving a tab ends its full-screen video, or the bars would stay hidden.
+  useEffect(() => {
+    if (fullscreenRef.current) setVideoFullscreen(false)
+  }, [activeId])
+
+  // Android asks camera/microphone/location questions; tell it the answers so far.
+  const siteSettings = getState().siteSettings
+  useEffect(() => {
+    if (!nativePermissions) return
+    try {
+      nativeWeb.setSitePermissions(JSON.stringify(Object.fromEntries(Object.entries(siteSettings || {}).map(([h, v]) => [h, { camera: v.camera, microphone: v.microphone, location: v.location }]))))
+    } catch {}
+  }, [siteSettings])
+
+  // Offline page: open it by itself once the internet is back.
+  const offlineUrl = active.error?.kind === 'offline' && !active.private ? active.error.url : null
+  useEffect(() => {
+    if (!offlineUrl) return
+    const id = active.id
+    const timer = setInterval(() => {
+      if (AppState.currentState !== 'active') return
+      fetch(originOf(offlineUrl), { method: 'HEAD', credentials: 'omit' }).then(
+        () => tabsRef.current.find((t) => t.id === id)?.error?.kind === 'offline' && reloadTab(id),
+        () => {}
+      )
+    }, 5000)
+    return () => clearInterval(timer)
+  }, [offlineUrl, active.id])
+
+  // Something went wrong with the saved bookmarks, notes and tabs: say so.
+  useEffect(() => {
+    let told = null
+    const check = () => {
+      const p = storeProblem()
+      if (!p || p.kind === told) return
+      told = p.kind
+      const title = { recovered: 'Your info was recovered', writeFailed: "Couldn't save" }[p.kind] || "Couldn't read your saved info"
+      // Start fresh keeps the old data on the phone, untouched.
+      const fresh = storeReadOnly() ? [{ text: 'Start fresh', style: 'destructive', onPress: startFreshStore }] : []
+      Alert.alert(title, p.message, [{ text: 'OK' }, ...fresh])
+    }
+    check()
+    return onStoreChange(check)
+  }, [])
 
   const isPrivate = active.private
   const accent = isPrivate ? C.purple : agentActive ? C.pink : C.teal
@@ -1235,7 +1522,7 @@ function Browser() {
           <Text style={st.miniText} numberOfLines={1}>{hostOf(active.url) || 'Bit Browser'}</Text>
         </Pressable>
       )}
-      {!fullscreen && active.loading && <View style={[st.progress, { backgroundColor: C.orange }]} />}
+      {!fullscreen && active.loading && <LoadBar tabId={active.id} />}
       {!fullscreen && appUpdate && !barsHidden && (
         <View style={st.update}>
           <Text style={st.updateText}>BIT BROWSER {appUpdate.version} IS OUT</Text>
@@ -1258,13 +1545,13 @@ function Browser() {
       )}
       {!fullscreen && fillOffer && fillOffer.tabId === active.id && (
         <View style={st.update}>
-          <Text style={[st.updateText, { color: C.teal }]} numberOfLines={1}>FILL PASSWORD FOR {String(fillOffer.login.username || '').toUpperCase()}?</Text>
+          <Text style={st.offerText} numberOfLines={2}>{hostOf(fillOffer.origin)}: fill password for {fillOffer.login.username || 'this account'}?</Text>
           <PButton
             small
             hot
             label="FILL"
             onPress={() => {
-              views.current[fillOffer.tabId]?.injectJavaScript(autofillJS(fillOffer.login.username, fillOffer.login.password))
+              views.current[fillOffer.tabId]?.injectJavaScript(autofillJS(fillOffer.login.username, fillOffer.login.password, fillOffer.origin))
               setFillOffer(null)
             }}
           />
@@ -1275,8 +1562,24 @@ function Browser() {
       {!fullscreen && otpOffer && otpOffer.tabId === active.id && (
         <View style={st.update}>
           <Text style={[st.updateText, { color: C.teal }]} numberOfLines={1}>FILL 2FA CODE{otpOffer.issuer ? ` FOR ${String(otpOffer.issuer).toUpperCase()}` : ''}?</Text>
-          <PButton small hot label="FILL" onPress={() => currentCode(otpOffer.id).then((c) => c && views.current[otpOffer.tabId]?.injectJavaScript(otpFillJS(c))).finally(() => setOtpOffer(null))} />
+          <PButton small hot label="FILL" onPress={() => currentCode(otpOffer.id).then((c) => c && views.current[otpOffer.tabId]?.injectJavaScript(otpFillJS(c, otpOffer.origin))).finally(() => setOtpOffer(null))} />
           <PButton small label="X" onPress={() => setOtpOffer(null)} />
+        </View>
+      )}
+      {!fullscreen && popup && popup.tabId === active.id && (
+        <View style={st.update}>
+          <Text style={st.offerText} numberOfLines={2}>Pop-up blocked: {hostOf(popup.url)}</Text>
+          <PButton
+            small
+            hot
+            color={C.orange}
+            label="OPEN"
+            onPress={() => {
+              openTab(popup.url, { private: !!active.private, opener: active.id })
+              setPopup(null)
+            }}
+          />
+          <PButton small label="X" onPress={() => setPopup(null)} />
         </View>
       )}
       {!fullscreen && trackOffer && trackOffer.tabId === active.id && (
@@ -1307,11 +1610,7 @@ function Browser() {
           }}
           onNext={() => views.current[active.id]?.injectJavaScript(findJS(findQuery.current, 1))}
           onPrev={() => views.current[active.id]?.injectJavaScript(findJS(findQuery.current, -1))}
-          onClose={() => {
-            views.current[active.id]?.injectJavaScript(clearFindJS)
-            findQuery.current = ''
-            setFind(null)
-          }}
+          onClose={closeFind}
         />
       )}
 
@@ -1327,24 +1626,27 @@ function Browser() {
         <View ref={pageArea} collapsable={false} style={{ flex: 1 }}>
           {tabs.map((t) => (
             (t.private || live.includes(t.id)) && (
-              <TabView key={t.id} tab={t} active={t.id === active.id} autoplay={autoplay} textZoom={textZoom} aiEnabled={aiEnabled} watchScroll={hideBarsOnScroll} shieldsJS={shieldsJS} siteKey={JSON.stringify(getSite(t.url))} h={handlers} />
+              <TabView key={`${t.id}.${t.gen}`} tab={t} active={t.id === active.id} autoplay={autoplay} textZoom={textZoom} aiEnabled={aiEnabled} watchScroll={hideBarsOnScroll} shieldsJS={shieldsJS} siteKey={JSON.stringify(getSite(t.url))} h={handlers} />
             )
           ))}
         </View>
+        {active.error && !fullscreen && (
+          <View style={st.lock2}>
+            <Text style={[st.agentTitle, { color: C.orange, textAlign: 'center' }]}>{errorText(active.error.kind, hostOf(active.error.url))[0].toUpperCase()}</Text>
+            <Text style={st.errorBody}>{errorText(active.error.kind, hostOf(active.error.url))[1]}</Text>
+            <PButton hot label="TRY AGAIN" onPress={() => reloadTab(active.id)} />
+            <PButton label="GO BACK" onPress={() => goBackIn(active.id)} />
+          </View>
+        )}
         {kids.locked && <KidsLock reason="time" />}
         {kidsBlocked && kidsBlocked.tabId === active.id && <KidsLock reason="blocked" host={kidsBlocked.host} onBack={() => setKidsBlocked(null)} />}
         {danger && danger.tabId === active.id && (
           <DangerScreen
             {...danger}
-            onBack={() => {
-              const t = tabsRef.current.find((x) => x.id === danger.tabId)
-              setDanger(null)
-              if (t?.canGoBack) views.current[t.id]?.goBack()
-              else if (t) patchTab(t.id, { source: homeUrl(), url: homeUrl(), loading: true })
-            }}
+            onBack={leaveDanger}
             onContinue={() => {
               allowOnce(danger.host)
-              patchTab(danger.tabId, { source: danger.url, url: danger.url, loading: true })
+              loadInTab(danger.tabId, danger.url)
               setDanger(null)
             }}
           />
@@ -1412,12 +1714,12 @@ function Browser() {
       {/* bottom bar: icon + label, long-press for a hint */}
       {!fullscreen && !barsHidden && !pip && (
         <Animated.View {...gestures.panHandlers} style={[st.bottom, gestures.style, { borderTopColor: accent }]}>
-          <BarButton icon="back" label="Back" disabled={!active.canGoBack} onPress={() => views.current[active.id]?.goBack()} onLongPress={hint('Back: the previous page')} />
+          <BarButton icon="back" label="Back" disabled={active.url === NEW_TAB_URL} onPress={() => goBackIn(active.id)} onLongPress={hint('Back: the previous page')} />
           <BarButton icon="forward" label="Forward" disabled={!active.canGoForward} onPress={() => views.current[active.id]?.goForward()} onLongPress={hint('Forward: the next page')} />
           <BarButton
             icon={active.loading ? 'stop' : 'reload'}
             label={active.loading ? 'Stop' : 'Reload'}
-            onPress={() => (active.loading ? views.current[active.id]?.stopLoading() : views.current[active.id]?.reload())}
+            onPress={() => (active.loading ? stopTab(active.id) : reloadTab(active.id))}
             onLongPress={hint('Reload this page, or stop it loading')}
           />
           <BarButton count={spaceTabs.length} boxed label="Tabs" onPress={openTabs} onLongPress={hint('Tabs: see, search and close your tabs')} />
@@ -1500,109 +1802,200 @@ function Browser() {
         </Pressable>
       </Modal>
 
-      <Modal visible={downloadsOpen} animationType="slide" onRequestClose={() => setDownloadsOpen(false)} statusBarTranslucent navigationBarTranslucent>
-        <View style={[st.sheet, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-          <View style={st.sheetHead}>
-            <Text style={[st.agentTitle, { flex: 1, color: C.ink }]}>DOWNLOADS</Text>
-            <PButton small label="DONE" onPress={() => setDownloadsOpen(false)} />
-          </View>
-          <DownloadsScreen />
-        </View>
-      </Modal>
+      <Screen open={downloadsOpen}>
+        {() => (
+          <Modal visible={downloadsOpen} animationType="slide" onRequestClose={() => setDownloadsOpen(false)} statusBarTranslucent navigationBarTranslucent>
+            <View style={[st.sheet, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+              <View style={st.sheetHead}>
+                <Text style={[st.agentTitle, { flex: 1, color: C.ink }]}>DOWNLOADS</Text>
+                <PButton small label="DONE" onPress={() => setDownloadsOpen(false)} />
+              </View>
+              <DownloadsScreen />
+            </View>
+          </Modal>
+        )}
+      </Screen>
 
-      <TabsScreen
-        visible={tabsOpen}
-        tabs={tabs}
-        activeId={active.id}
-        thumbs={thumbs}
-        onSelect={(id) => {
-          setActiveId(id)
-          setTabsOpen(false)
-        }}
-        onCloseTab={(id) => {
-          closeTab(id)
-          award('tabCleaned')
-          track('tabCleaned')
-        }}
-        onCloseAll={closeAllTabs}
-        onSwitchSpace={switchSpace}
-        onTogglePin={togglePin}
-        onGroupChange={(tabId, group) => patchTab(tabId, { group })}
-        onNewTab={(opts) => {
-          openTab(homeUrl(), opts)
-          setTabsOpen(false)
-        }}
-        onOpenUrl={(url) => {
-          openTab(url)
-          setTabsOpen(false)
-        }}
-        onClose={() => setTabsOpen(false)}
-      />
-      <SettingsScreen
-        visible={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        openUrl={openUrl}
-        downloadsScreen={<DownloadsScreen />}
-        onOpenTool={(name) => {
-          setSettingsOpen(false)
-          setTimeout(() => setTool(name), 250)
-        }}
-      />
-      <PdfViewer
-        item={pdf}
-        visible={!!pdf}
-        onClose={() => setPdf(null)}
-        onAskPdf={({ title, text }) => {
-          setPdf(null)
-          setAiOpen(true)
-          setAiRequest({ input: `Summarize "${title}" and tell me what it says. I'll ask follow-up questions.`, mode: 'ask', includePage: false, documents: [{ title, text }], nonce: Date.now() })
-        }}
-      />
-      <ImportScreen visible={tool === 'import'} onClose={() => setTool(null)} />
-      <BackupScreen visible={tool === 'backup'} onClose={() => setTool(null)} />
-      <AuthenticatorScreen visible={tool === 'authenticator'} onClose={() => setTool(null)} />
-      <SecurityCheckScreen visible={tool === 'security'} onClose={() => setTool(null)} onOpen={(origin) => (setTool(null), openTab(origin))} />
-      <PackagesScreen
-        visible={tool === 'packages'}
-        onClose={() => setTool(null)}
-        onOpen={(u) => (setTool(null), openTab(u))}
-        onAsk={(u) => {
-          setTool(null)
-          openTab(u)
-          setTimeout(() => {
-            setAiOpen(true)
-            setAiRequest({ input: 'What is the delivery status of this package? Summarize where it is and when it should arrive.', mode: 'ask', includePage: true, nonce: Date.now() })
-          }, 4000)
-        }}
-      />
-      <NotesScreen visible={tool === 'notes'} onClose={() => setTool(null)} onOpen={(u) => (setTool(null), openTab(u))} />
-      <ReadingListScreen visible={tool === 'reading'} onClose={() => setTool(null)} onOpen={(u) => (setTool(null), openTab(u))} />
-      <WatchersScreen visible={tool === 'watchers'} currentUrl={/^https?:/i.test(active.url || '') ? active.url : ''} currentTitle={active.title} onClose={() => setTool(null)} onOpen={(u) => (setTool(null), openTab(u))} />
-      <AliasesScreen visible={tool === 'aliases'} pageHost={hostOf(active.url)} onClose={() => setTool(null)} onFill={(email) => views.current[active.id]?.injectJavaScript(fillAliasJS(email))} />
-      <SharingScreen visible={tool === 'sharing'} onClose={() => setTool(null)} onOpen={(u) => (setTool(null), openTab(u))} />
-      <MediaSheet
-        visible={mediaOpen}
-        url={active.url}
-        onClose={() => setMediaOpen(false)}
-        getMedia={() => browser.run(active.id, MEDIA_LIST_JS)}
-        onSpeed={(r) => views.current[active.id]?.injectJavaScript(setSpeed(active.url, r))}
-        onSleep={(c) => setSleepTimer(c, (js) => Object.values(views.current).forEach((v) => v?.injectJavaScript(js)))}
-        onPip={() => (setMediaOpen(false), enterPip())}
-        onSaved={(item) => (isPdf(item) ? openPdf(item) : toast(`Saved ${item.filename}`))}
-      />
-      <BookmarksScreen visible={bookmarksOpen} onClose={() => setBookmarksOpen(false)} onOpen={(url) => (setBookmarksOpen(false), openTab(url))} />
-      <HistoryScreen visible={historyOpen} onClose={() => setHistoryOpen(false)} onOpen={(url) => (setHistoryOpen(false), openTab(url))} />
-      <ReaderView visible={!!reader} article={reader} onClose={() => setReader(null)} onOpen={(url) => (setReader(null), openTab(url))} />
-      <SiteSettingsSheet
-        visible={siteSheet}
-        url={active.url}
-        onClose={() => setSiteSheet(false)}
-        onChanged={(what) => ['desktop', 'permissions', 'shields', 'hidden', 'forgotten'].includes(what) && views.current[active.id]?.reload()}
-      />
-      <QrSheet visible={!!qr} mode={qr || 'show'} url={active.url} title={active.title} onOpen={(url) => openTab(url)} onClose={() => setQr(null)} />
+      <Screen open={tabsOpen}>
+        {() => (
+          <TabsScreen
+            visible={tabsOpen}
+            tabs={tabs}
+            activeId={active.id}
+            thumbs={thumbs}
+            onSelect={(id) => {
+              setActiveId(id)
+              setTabsOpen(false)
+            }}
+            onCloseTab={(id) => {
+              closeTab(id)
+              award('tabCleaned')
+              track('tabCleaned')
+            }}
+            onCloseAll={closeAllTabs}
+            onSwitchSpace={switchSpace}
+            onTogglePin={togglePin}
+            onGroupChange={(tabId, group) => patchTab(tabId, { group })}
+            onNewTab={(opts) => {
+              openTab(homeUrl(), opts)
+              setTabsOpen(false)
+            }}
+            onOpenUrl={(url) => {
+              openTab(url)
+              setTabsOpen(false)
+            }}
+            onClose={() => setTabsOpen(false)}
+          />
+        )}
+      </Screen>
+      <Screen open={settingsOpen}>
+        {() => (
+          <SettingsScreen
+            visible={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            openUrl={openUrl}
+            downloadsScreen={<DownloadsScreen />}
+            onOpenTool={(name) => {
+              setSettingsOpen(false)
+              setTimeout(() => setTool(name), 250)
+            }}
+          />
+        )}
+      </Screen>
+      <Screen open={!!pdf}>
+        {() => (
+          <PdfViewer
+            item={pdf}
+            visible={!!pdf}
+            onClose={() => setPdf(null)}
+            onAskPdf={({ title, text }) => {
+              setPdf(null)
+              setAiOpen(true)
+              setAiRequest({ input: `Summarize "${title}" and tell me what it says. I'll ask follow-up questions.`, mode: 'ask', includePage: false, documents: [{ title, text }], nonce: Date.now() })
+            }}
+          />
+        )}
+      </Screen>
+      <Screen open={tool === 'import'}>
+        {() => (
+          <ImportScreen visible={tool === 'import'} onClose={() => setTool(null)} />
+        )}
+      </Screen>
+      <Screen open={tool === 'backup'}>
+        {() => (
+          <BackupScreen visible={tool === 'backup'} onClose={() => setTool(null)} />
+        )}
+      </Screen>
+      <Screen open={tool === 'authenticator'}>
+        {() => (
+          <AuthenticatorScreen visible={tool === 'authenticator'} onClose={() => setTool(null)} />
+        )}
+      </Screen>
+      <Screen open={tool === 'security'}>
+        {() => (
+          <SecurityCheckScreen visible={tool === 'security'} onClose={() => setTool(null)} onOpen={(origin) => (setTool(null), openTab(origin))} />
+        )}
+      </Screen>
+      <Screen open={tool === 'packages'}>
+        {() => (
+          <PackagesScreen
+            visible={tool === 'packages'}
+            onClose={() => setTool(null)}
+            onOpen={(u) => (setTool(null), openTab(u))}
+            onAsk={(u) => {
+              setTool(null)
+              openTab(u)
+              setTimeout(() => {
+                setAiOpen(true)
+                setAiRequest({ input: 'What is the delivery status of this package? Summarize where it is and when it should arrive.', mode: 'ask', includePage: true, nonce: Date.now() })
+              }, 4000)
+            }}
+          />
+        )}
+      </Screen>
+      <Screen open={tool === 'notes'}>
+        {() => (
+          <NotesScreen visible={tool === 'notes'} onClose={() => setTool(null)} onOpen={(u) => (setTool(null), openTab(u))} />
+        )}
+      </Screen>
+      <Screen open={tool === 'reading'}>
+        {() => (
+          <ReadingListScreen visible={tool === 'reading'} onClose={() => setTool(null)} onOpen={(u) => (setTool(null), openTab(u))} />
+        )}
+      </Screen>
+      <Screen open={tool === 'watchers'}>
+        {() => (
+          <WatchersScreen visible={tool === 'watchers'} currentUrl={/^https?:/i.test(active.url || '') ? active.url : ''} currentTitle={active.title} onClose={() => setTool(null)} onOpen={(u) => (setTool(null), openTab(u))} />
+        )}
+      </Screen>
+      <Screen open={tool === 'aliases'}>
+        {() => (
+          <AliasesScreen visible={tool === 'aliases'} pageHost={hostOf(active.url)} onClose={() => setTool(null)} onFill={(email) => views.current[active.id]?.injectJavaScript(fillAliasJS(email))} />
+        )}
+      </Screen>
+      <Screen open={tool === 'sharing'}>
+        {() => (
+          <SharingScreen visible={tool === 'sharing'} onClose={() => setTool(null)} onOpen={(u) => (setTool(null), openTab(u))} />
+        )}
+      </Screen>
+      <Screen open={mediaOpen}>
+        {() => (
+          <MediaSheet
+            visible={mediaOpen}
+            url={active.url}
+            onClose={() => setMediaOpen(false)}
+            getMedia={() => browser.run(active.id, MEDIA_LIST_JS)}
+            onSpeed={(r) => views.current[active.id]?.injectJavaScript(setSpeed(active.url, r))}
+            onSleep={(c) => setSleepTimer(c, (js) => Object.values(views.current).forEach((v) => v?.injectJavaScript(js)))}
+            onPip={() => (setMediaOpen(false), enterPip())}
+            onSaved={(item) => (isPdf(item) ? openPdf(item) : toast(`Saved ${item.filename}`))}
+          />
+        )}
+      </Screen>
+      <Screen open={bookmarksOpen}>
+        {() => (
+          <BookmarksScreen visible={bookmarksOpen} onClose={() => setBookmarksOpen(false)} onOpen={(url) => (setBookmarksOpen(false), openTab(url))} />
+        )}
+      </Screen>
+      <Screen open={historyOpen}>
+        {() => (
+          <HistoryScreen visible={historyOpen} onClose={() => setHistoryOpen(false)} onOpen={(url) => (setHistoryOpen(false), openTab(url))} />
+        )}
+      </Screen>
+      <Screen open={!!reader}>
+        {() => (
+          <ReaderView visible={!!reader} article={reader} onClose={() => setReader(null)} onOpen={(url) => (setReader(null), openTab(url))} />
+        )}
+      </Screen>
+      <Screen open={siteSheet}>
+        {() => (
+          <SiteSettingsSheet
+            visible={siteSheet}
+            url={active.url}
+            onClose={() => setSiteSheet(false)}
+            onChanged={(what) => ['desktop', 'permissions', 'shields', 'hidden', 'forgotten'].includes(what) && reloadTab(active.id)}
+          />
+        )}
+      </Screen>
+      <Screen open={!!qr}>
+        {() => (
+          <QrSheet visible={!!qr} mode={qr || 'show'} url={active.url} title={active.title} onOpen={(url) => openTab(url)} onClose={() => setQr(null)} />
+        )}
+      </Screen>
     </View>
   )
 }
+
+// A full screen over the browser: built the first time it's opened, and left
+// alone while it's closed, so the browser underneath stays quick.
+const Screen = memo(
+  function Screen({ open, children }) {
+    const seen = useRef(false)
+    if (open) seen.current = true
+    return seen.current ? children() : null
+  },
+  (a, b) => !a.open && !b.open
+)
 
 const EXPLAIN_MENU = [
   { label: 'Explain with Bitter', key: 'explain' },
@@ -1618,18 +2011,16 @@ const TabView = memo(function TabView({ tab: t, active, autoplay, textZoom, aiEn
   const js = useMemo(() => `${injectedJS(autoplay)}\n${autoconsentFor(site, getState())}\ntrue;`, [autoplay, site])
   const beforeJS = useMemo(
     () =>
-      `${fingerprintFor(t.url, site, getState())}\n${autoconsentFor(site, getState())}\n${isKidsMode() ? KIDS_YOUTUBE_JS : ''}\n${CAPTURE_DOWNLOADS_JS}\n${permissionsJS(site)}\n${Platform.OS === 'android' && getState().pullToRefresh !== false ? PULL_REFRESH_JS : ''}\n${EXTERNAL_LINKS_JS}\n${site.desktop ? DESKTOP_FIT_JS : ''}\n${shieldsJS || ''}`,
+      `${fingerprintFor(t.url, site, getState())}\n${autoconsentFor(site, getState())}\n${isKidsMode() ? KIDS_YOUTUBE_JS : ''}\n${CAPTURE_DOWNLOADS_JS}\n${nativePermissions ? '' : permissionsJS(site)}\n${Platform.OS === 'android' && getState().pullToRefresh !== false ? PULL_REFRESH_JS : ''}\n${EXTERNAL_LINKS_JS}\n${site.desktop ? DESKTOP_FIT_JS : ''}\n${shieldsJS || ''}`,
     [shieldsJS, site, hostOf(t.url)]
   )
-  // A tab woken from sleep reopens its last page; later navigations come in via t.source.
-  const [source, setSource] = useState(() => ({ uri: t.url || t.source }))
-  const firstSource = useRef(t.source)
-  useEffect(() => {
-    if (t.source !== firstSource.current) setSource({ uri: t.source })
-    firstSource.current = null
-  }, [t.source])
+  // A tab woken from sleep reopens its last page; after that every t.nav
+  // (a new number each time) is a page to load. React Native drops updates
+  // that look the same, so `method` flips to make each one count.
+  const first = useRef({ n: t.nav.n, uri: t.url || t.nav.uri }).current
+  const source = useMemo(() => (t.nav.n === first.n ? { uri: first.uri } : t.nav.n % 2 ? { uri: t.nav.uri, method: 'GET' } : { uri: t.nav.uri }), [t.nav])
   useEffect(() => () => h.ref(t.id, null), [])
-  if (t.url === NEW_TAB_URL && t.source === NEW_TAB_URL) {
+  if (t.url === NEW_TAB_URL || source.uri === NEW_TAB_URL) {
     return active ? (
       <NewTabPage onSubmit={(text) => h.go(t.id, text)} onOpen={(url) => h.navigate(t.id, url)} pinnedTabs={h.pinnedTabs()} onSelectTab={h.select} quests={h.quests()} />
     ) : null
@@ -1637,14 +2028,13 @@ const TabView = memo(function TabView({ tab: t, active, autoplay, textZoom, aiEn
   return (
     <WebView
       ref={(r) => h.ref(t.id, r)}
-      // A tab that started on the new tab page loads its first real page here.
-      source={source.uri === NEW_TAB_URL ? { uri: t.source } : source}
+      source={source}
       // Hidden tabs must not take up space: the WebView's outer
       // container is flex: 1 by default, so hide that, not just the page.
       containerStyle={active ? st.pageBox : st.hidden}
       style={st.page}
       incognito={t.private}
-      thirdPartyCookiesEnabled={!t.private && SIGN_IN_HOSTS.test(hostOf(t.url))}
+      thirdPartyCookiesEnabled={!t.private && (SIGN_IN_HOSTS.test(hostOf(t.url)) || !siteShieldsOn(t.url))}
       userAgent={site.desktop ? DESKTOP_UA : BROWSER_UA}
       contentMode={site.desktop ? 'desktop' : 'recommended'}
       geolocationEnabled={site.location !== 'block'}
@@ -1677,12 +2067,30 @@ const TabView = memo(function TabView({ tab: t, active, autoplay, textZoom, aiEn
       onShouldStartLoadWithRequest={(req) => h.shouldStart(req, t)}
       onLoadStart={(e) => h.onLoadStart(t, e)}
       onError={(e) => h.onError(t, e)}
-      onFileDownload={(e) => h.download(e.nativeEvent.downloadUrl)}
+      onLoadProgress={(e) => h.onProgress(t, e.nativeEvent.progress)}
+      onRenderProcessGone={() => h.onCrash(t)}
+      onContentProcessDidTerminate={() => h.onCrash(t)}
+      // The page stays visible while it reloads, and errors get our own screen.
+      renderLoading={nothing}
+      renderError={nothing}
+      onFileDownload={(e) => h.download(e.nativeEvent.downloadUrl, { private: !!t.private })}
       onNavigationStateChange={(nav) => h.onNav(t, nav)}
       onLoadEnd={(e) => h.onLoadEnd(t, e)}
     />
   )
 })
+
+const nothing = () => <View />
+
+// The moving line under the address bar.
+function LoadBar({ tabId }) {
+  const value = useProgress(tabId)
+  return (
+    <View style={st.progress} accessibilityRole="progressbar">
+      <View style={{ width: `${Math.max(6, value * 100)}%`, height: 4, backgroundColor: C.orange }} />
+    </View>
+  )
+}
 
 // Address bar button: switch this site between mobile and desktop view.
 function ViewToggle({ desktop, onPress }) {
@@ -1750,7 +2158,10 @@ const st = StyleSheet.create({
   address: { flex: 1, height: 44, backgroundColor: C.bg, borderWidth: 3, borderColor: C.edge, color: C.ink, paddingHorizontal: 10, paddingVertical: 0, fontSize: 15, textAlignVertical: 'center', includeFontPadding: false },
   mini: { height: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: C.panel, borderBottomWidth: 2 },
   miniText: { color: C.muted, fontSize: 12 },
-  progress: { height: 3 },
+  progress: { height: 4, backgroundColor: C.edge },
+  offerText: { flex: 1, color: C.ink, fontSize: 14 },
+  lock2: { ...StyleSheet.absoluteFillObject, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 28 },
+  errorBody: { color: C.ink, fontSize: 16, lineHeight: 24, textAlign: 'center' },
   update: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#2a1a05', borderBottomWidth: 3, borderBottomColor: C.orange },
   updateText: { flex: 1, ...px(7), color: C.orange },
   page: { flex: 1, backgroundColor: '#fff' },

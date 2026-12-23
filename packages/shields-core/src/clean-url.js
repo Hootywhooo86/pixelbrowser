@@ -53,19 +53,40 @@ const HANDS_OFF = /(^|\.)(accounts\.google\.com|login\.microsoftonline\.com|logi
 
 const lower = (s) => String(s || '').toLowerCase()
 
-function stripTracking(u) {
-  const host = lower(u.hostname)
-  if (HANDS_OFF.test(host) || !u.search) return false
-  const site = PER_SITE.filter(([re]) => re.test(host)).flatMap(([, names]) => names)
-  let changed = false
-  for (const key of [...u.searchParams.keys()]) {
-    const k = lower(key)
-    if (ALWAYS.has(k) || PREFIXES.some((p) => k.startsWith(p)) || site.includes(k)) {
-      u.searchParams.delete(key)
-      changed = true
-    }
+// Signed links (downloads, invites, password resets) stop working when any
+// part of the address changes.
+const SIGNED = /^(x-(amz|goog|oss|cos|ms)-.+|.*(signature|hmac)|.*[_-]?sig|token|.*[_-]token|jwt|hash|digest|checksum|policy|key-pair-id|hdn(ts|ea|tl)|__gda__|awsaccesskeyid|googleaccessid)$/
+const JWT = /^eyJ[\w-]{8,}\.[\w-]+/
+
+// Unsubscribe and email preference pages find you by the very tags we'd remove.
+const EMAIL_CHOICES = /unsub|opt[-_]?out|preference|(email|mail|notification|communication|subscription)s?[-_/]?(settings|choices|center|centre)|manage[-_/]?(your[-_/]?)?(e?mail|subscription|notification)s?/i
+
+const decode = (s) => {
+  try {
+    return decodeURIComponent(s.replace(/\+/g, ' '))
+  } catch {
+    return s
   }
-  return changed
+}
+
+/** The address without its tracking tags, everything else exactly as it was. */
+function stripTracking(url, u) {
+  const host = lower(u.hostname)
+  const m = /^([^?#]*)\?([^#]*)(#[\s\S]*)?$/.exec(url)
+  if (!m || HANDS_OFF.test(host)) return url
+  const site = PER_SITE.filter(([re]) => re.test(host)).flatMap(([, names]) => names)
+  const parts = m[2].split('&').map((text) => {
+    const at = text.indexOf('=')
+    const key = lower(decode(at < 0 ? text : text.slice(0, at)))
+    return { text, key, value: at < 0 ? '' : text.slice(at + 1), tracking: ALWAYS.has(key) || PREFIXES.some((x) => key.startsWith(x)) || site.includes(key) }
+  })
+  if (!parts.some((x) => x.tracking)) return url
+  const rest = parts.filter((x) => !x.tracking)
+  if (rest.some((x) => SIGNED.test(x.key) || JWT.test(x.value))) return url
+  if (EMAIL_CHOICES.test(m[1]) || rest.some((x) => EMAIL_CHOICES.test(x.key))) return url
+  // Keep "?" off when every parameter went.
+  const query = rest.map((x) => x.text).join('&')
+  return m[1] + (query ? `?${query}` : '') + (m[3] || '')
 }
 
 function toUrl(s) {
@@ -97,7 +118,7 @@ export function unwrapRedirect(url) {
   for (const [h, p, names] of REDIRECTS) {
     if (!h.test(host) || !p.test(u.pathname)) continue
     if (!names.length) {
-      const raw = decodeURIComponent(u.search.slice(1))
+      const raw = decode(u.search.slice(1).replace(/\+/g, '%2B'))
       return toUrl(raw) ? raw : null
     }
     for (const n of names) {
@@ -131,16 +152,17 @@ export function deAmp(url) {
  */
 export function cleanUrl(url) {
   let cur = String(url || '')
-  for (let i = 0; i < 3; i++) {
-    const next = unwrapRedirect(cur) || deAmp(cur)
-    if (!next || next === cur) break
-    cur = next
+  try {
+    for (let i = 0; i < 3; i++) {
+      const next = unwrapRedirect(cur) || deAmp(cur)
+      if (!next || next === cur) break
+      cur = next
+    }
+    const u = toUrl(cur)
+    return u ? stripTracking(cur, u) : cur
+  } catch {
+    return cur // an address we can't make sense of: open it as it is
   }
-  const u = toUrl(cur)
-  if (!u) return cur
-  if (!stripTracking(u)) return cur
-  // Keep "?" off when every parameter went.
-  return u.href.replace(/\?(#|$)/, '$1')
 }
 
 /**

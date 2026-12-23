@@ -5,10 +5,28 @@ import expo.modules.kotlin.modules.ModuleDefinition
 
 /** JS side: requireOptionalNativeModule('BitShields') in src/shields.js. */
 class BitShieldsModule : Module() {
+  private val activity: () -> android.app.Activity? = { appContext.currentActivity }
+
+  private val askAndroid: (Array<String>, () -> Unit) -> Unit = { names, done ->
+    val permissions = appContext.permissions
+    if (permissions == null) done() else permissions.askForPermissions({ done() }, *names)
+  }
+
   override fun definition() = ModuleDefinition {
     Name("BitShields")
 
-    Events("onDownload", "onOpenTab", "onMediaControl", "onPipChanged")
+    Events("onDownload", "onOpenTab", "onPopupBlocked", "onSitePermission", "onMediaControl", "onPipChanged")
+
+    OnCreate {
+      BitShields.currentActivity = activity
+      BitPermissions.askAndroid = askAndroid
+    }
+
+    // After a reload the new module may already have replaced these.
+    OnDestroy {
+      if (BitShields.currentActivity === activity) BitShields.currentActivity = null
+      if (BitPermissions.askAndroid === askAndroid) BitPermissions.askAndroid = null
+    }
 
     // Draw a PDF's pages to images with Android's own PDF renderer, so the
     // viewer works offline and doesn't depend on a script from the internet.
@@ -55,6 +73,7 @@ class BitShieldsModule : Module() {
     // and the background-play notification.
     OnActivityDestroys {
       BitShields.silenceAll()
+      BitShields.closeDialogs()
       appContext.reactContext?.let { BitMedia.stopMedia(it) }
     }
 
@@ -101,9 +120,34 @@ class BitShieldsModule : Module() {
 
     Function("passkeysSupported") { BitMedia.passkeysSupported() }
 
-    OnStartObserving("onOpenTab") { BitShields.openTabListener = { url -> sendEvent("onOpenTab", mapOf("url" to url)) } }
+    // ---------- pop-ups ----------
+
+    // {url, private}: a new window that should be a tab, or a link for another app.
+    OnStartObserving("onOpenTab") { BitShields.openTabListener = { url, private -> sendEvent("onOpenTab", mapOf("url" to url, "private" to private)) } }
 
     OnStopObserving("onOpenTab") { BitShields.openTabListener = null }
+
+    // {url}: a window the page tried to open without a tap.
+    OnStartObserving("onPopupBlocked") { BitShields.popupBlockedListener = { url -> sendEvent("onPopupBlocked", mapOf("url" to url)) } }
+
+    OnStopObserving("onPopupBlocked") { BitShields.popupBlockedListener = null }
+
+    // ---------- camera, microphone and location ----------
+
+    // This build asks per site itself, so pages don't need the script that does.
+    Function("nativePermissions") { true }
+
+    Function("setSitePermissions") { json: String -> BitPermissions.setSaved(json) }
+
+    // {host, camera?, microphone?, location?}: 'allow' or 'block', to save for the site.
+    OnStartObserving("onSitePermission") { BitPermissions.listener = { sendEvent("onSitePermission", it) } }
+
+    OnStopObserving("onSitePermission") { BitPermissions.listener = null }
+
+    // ---------- downloads ----------
+
+    // The Cookie header a normal or private tab would send to exactly this address.
+    Function("cookieFor") { url: String, private: Boolean -> BitProfiles.cookieFor(url, private) }
 
     OnStartObserving("onDownload") { BitShields.downloadListener = { sendEvent("onDownload", it) } }
 
@@ -125,21 +169,12 @@ class BitShieldsModule : Module() {
 
     // Forget everything from private tabs (their own WebView profile): on app
     // start, after Close all private tabs, and from the panic button.
-    Function("clearPrivateData") {
-      try {
-        if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE)) {
-          val p = androidx.webkit.ProfileStore.getInstance().getProfile("bit-private")
-          p?.cookieManager?.removeAllCookies(null)
-          p?.webStorage?.deleteAllData()
-          true
-        } else false
-      } catch (e: Throwable) { false }
-    }
+    // Resolves true once it's gone, false when it couldn't be (or this phone's
+    // WebView doesn't have profiles).
+    AsyncFunction("clearPrivateData") { promise: expo.modules.kotlin.Promise -> BitProfiles.clear { promise.resolve(it) } }
 
     // Can private tabs have their own cookie jar on this phone?
-    Function("privateProfileSupported") {
-      try { androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE) } catch (e: Throwable) { false }
-    }
+    Function("privateProfileSupported") { BitProfiles.supported() }
 
     // Keep sign-ins: write cookies to disk now instead of whenever WebView gets
     // around to it, so closing the app right after logging in doesn't lose them.
@@ -147,14 +182,14 @@ class BitShieldsModule : Module() {
 
     // Phone numbers: open the phone app's keypad with the number filled in.
     Function("dial") { number: String ->
-      val act = appContext.currentActivity
-      val ctx = act ?: appContext.reactContext ?: return@Function false
-      try {
-        val intent = android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.fromParts("tel", number, null))
-        if (act == null) intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        ctx.startActivity(intent)
-        true
-      } catch (e: Throwable) { false }
+      val ctx = appContext.currentActivity ?: appContext.reactContext ?: return@Function false
+      BitLinks.dial(ctx, number)
+    }
+
+    // Links for other apps: {opened, fallback}.
+    Function("openAppLink") { url: String ->
+      val ctx = appContext.currentActivity ?: appContext.reactContext ?: return@Function mapOf<String, Any?>("opened" to false, "fallback" to null)
+      BitLinks.open(ctx, url)
     }
 
     // "Forget this site when I close it": one site's cookies and storage.
