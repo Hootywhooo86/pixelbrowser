@@ -62,3 +62,4 @@ tot=0; by_={}
 for d,_,fs in os.walk(OUT):
     for f in fs: s=os.path.getsize(f'{d}/{f}'); tot+=s; g=os.path.basename(d); by_[g]=by_.get(g,0)+s
 print(f'{len(entries)} sprites, {sum(len(e[5]) for e in entries)} files, {tot/1e6:.2f} MB',{k:round(v/1e3) for k,v in by_.items()})
+import world; world.build()
