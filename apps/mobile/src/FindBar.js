@@ -2,7 +2,9 @@
 // The page side lives in ./find.js.
 
 import { useEffect, useRef, useState } from 'react'
-import { View, TextInput, Text, Pressable, StyleSheet, Platform } from 'react-native'
+import { View, TextInput, Text, StyleSheet } from 'react-native'
+import { IconButton } from './ui'
+import PixelFrame from './pixel/PixelFrame'
 import PixelIcon from './PixelIcon'
 import { C, px } from './theme'
 
@@ -26,42 +28,36 @@ export default function FindBar({ visible, onQuery, onNext, onPrev, onClose, ind
 
   return (
     <View style={st.bar}>
-      <PixelIcon name="search" size={16} color={C.muted} />
-      <TextInput
-        style={st.input}
-        value={text}
-        onChangeText={change}
-        onSubmitEditing={() => (text ? onNext?.() : null)}
-        placeholder="Find in page"
-        placeholderTextColor={C.muted}
-        autoFocus
-        autoCapitalize="none"
-        autoCorrect={false}
-        returnKeyType="search"
-        blurOnSubmit={false}
-        accessibilityLabel="Find in page"
-      />
-      <Text style={[st.count, !total && text ? { color: C.pink } : null]} accessibilityLiveRegion="polite">
-        {text ? `${index}/${total}` : ''}
-      </Text>
-      <Btn icon="back" label="Previous match" onPress={onPrev} disabled={!total} />
-      <Btn icon="forward" label="Next match" onPress={onNext} disabled={!total} />
-      <Btn icon="close" label="Close find" onPress={onClose} />
+      <PixelFrame variant="focus" style={st.box}>
+        <PixelIcon name="search" size={24} />
+        <TextInput
+          style={st.input}
+          value={text}
+          onChangeText={change}
+          onSubmitEditing={() => (text ? onNext?.() : null)}
+          placeholder="Find in page"
+          placeholderTextColor={C.muted}
+          autoFocus
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="search"
+          blurOnSubmit={false}
+          accessibilityLabel="Find in page"
+        />
+        <Text style={[st.count, !total && text ? { color: C.pink } : null]} accessibilityLiveRegion="polite" accessibilityLabel={text ? (total ? `Match ${index} of ${total}` : 'No matches') : undefined}>
+          {text ? `${index}/${total}` : ''}
+        </Text>
+      </PixelFrame>
+      <IconButton icon="up" label="Previous match" onPress={onPrev} disabled={!total} />
+      <IconButton icon="down" label="Next match" onPress={onNext} disabled={!total} />
+      <IconButton icon="close" label="Close find" onPress={onClose} />
     </View>
   )
 }
 
-function Btn({ icon, label, onPress, disabled }) {
-  return (
-    <Pressable onPress={onPress} disabled={disabled} hitSlop={6} accessibilityRole="button" accessibilityLabel={label} style={({ pressed }) => [st.btn, disabled && { opacity: 0.35 }, pressed && { backgroundColor: C.edge }]}>
-      <PixelIcon name={icon} size={14} color={C.ink} />
-    </Pressable>
-  )
-}
-
 const st = StyleSheet.create({
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: C.panel, borderBottomWidth: 3, borderBottomColor: C.orange },
-  input: { flex: 1, height: 38, backgroundColor: C.bg, borderWidth: 3, borderColor: C.edge, color: C.ink, paddingHorizontal: 8, paddingVertical: 0, fontSize: 15, ...(Platform.OS === 'android' ? { includeFontPadding: false, textAlignVertical: 'center' } : {}) },
-  count: { ...px(8), color: C.muted, minWidth: 44, textAlign: 'center' },
-  btn: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: C.edge, backgroundColor: C.bg },
+  bar: { flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: 4, paddingVertical: 6, backgroundColor: C.panel, borderBottomWidth: 2, borderBottomColor: C.outline },
+  box: { flex: 1, height: 52, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+  input: { flex: 1, minWidth: 40, height: 48, color: C.ink, paddingVertical: 0, fontSize: 16, includeFontPadding: false, textAlignVertical: 'center', outlineStyle: 'none' },
+  count: { ...px(20), color: C.muted },
 })

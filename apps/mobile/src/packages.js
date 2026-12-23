@@ -6,7 +6,8 @@
 
 import * as Crypto from 'expo-crypto'
 import { CARRIERS, carrierFor, detectTracking, trackingUrl, DETECT_TRACKING_JS } from '@pixelbrowser/tracking-core'
-import { putRecord, liveRecords, useStore } from './store'
+import { putRecord, liveRecords } from './store'
+import { useRecords } from './select'
 
 export { CARRIERS, carrierFor, detectTracking, trackingUrl, DETECT_TRACKING_JS }
 
@@ -48,6 +49,6 @@ export function labelPackage(id, label) {
 
 /** React hook: saved packages, newest first. */
 export function usePackages() {
-  useStore((s) => s.records.packages)
+  useRecords('packages')
   return all().map(asItem).sort((a, b) => b.addedAt - a.addedAt)
 }

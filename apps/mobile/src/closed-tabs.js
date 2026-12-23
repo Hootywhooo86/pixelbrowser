@@ -1,6 +1,7 @@
 // "Reopen closed tab": the last 25 normal tabs you closed (private ones never).
 
-import { getState, update, useStore } from './store'
+import { getState, update } from './store'
+import { useSlice } from './select'
 
 const LIMIT = 25
 
@@ -25,5 +26,5 @@ export function popClosed(space) {
 }
 
 export function useClosedTabs() {
-  return useStore((s) => s.closedTabs || [])
+  return useSlice('closedTabs') || []
 }

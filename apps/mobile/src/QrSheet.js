@@ -7,8 +7,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import * as Clipboard from 'expo-clipboard'
 import QR from 'qrcode/lib/core/qrcode'
-import { PButton, PText } from './ui'
-import { C, px } from './theme'
+import { PButton, PText, ScreenHead } from './ui'
+import { C, px, sys } from './theme'
 
 /** Dark/light module grid for `text`, or null when it's too long for a QR code. */
 export function qrMatrix(text) {
@@ -75,23 +75,22 @@ export default function QrSheet({ visible, mode: startMode = 'show', url, title,
   const canShow = /^https?:/i.test(url || '')
   return (
     <Modal visible transparent={false} animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <View style={[st.root, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }]}>
+      <View style={[st.root, { paddingTop: insets.top, paddingBottom: insets.bottom + 12 }]}>
+        <ScreenHead title="QR code" onBack={onClose} />
         <View style={st.tabs}>
-          <PButton small hot={mode === 'show'} label="THIS PAGE" onPress={() => setMode('show')} disabled={!canShow} />
-          <PButton small hot={mode === 'scan'} label="SCAN" onPress={() => (setFound(null), setMode('scan'))} />
-          <View style={{ flex: 1 }} />
-          <PButton small icon="close" accessibilityLabel="Close" onPress={onClose} />
+          <PButton hot={mode === 'show'} icon="qr" label="This page" onPress={() => setMode('show')} disabled={!canShow} style={{ flex: 1 }} />
+          <PButton hot={mode === 'scan'} icon="scan" label="Scan" onPress={() => (setFound(null), setMode('scan'))} style={{ flex: 1 }} />
         </View>
         {mode === 'show' ? (
           canShow ? (
             <View style={st.center}>
-              <PText style={st.h}>SCAN TO OPEN</PText>
+              <PText style={st.h}>Scan to open</PText>
               <QrCode text={url} size={Math.min(width - 48, 320)} />
               <Text style={st.title} numberOfLines={2}>{title || url}</Text>
               <Text style={st.note} numberOfLines={3}>{url}</Text>
               <View style={st.row}>
-                <PButton small label="COPY LINK" onPress={() => Clipboard.setStringAsync(url).then(onClose)} />
-                <PButton small icon="share" label="SHARE" onPress={() => Share.share({ message: url, title }).catch(() => {})} />
+                <PButton icon="copy" label="Copy link" onPress={() => Clipboard.setStringAsync(url).then(onClose)} />
+                <PButton icon="share" label="Share" onPress={() => Share.share({ message: url, title }).catch(() => {})} />
               </View>
             </View>
           ) : (
@@ -99,12 +98,12 @@ export default function QrSheet({ visible, mode: startMode = 'show', url, title,
           )
         ) : found ? (
           <View style={st.center}>
-            <PText style={st.h}>QR CODE SAYS</PText>
+            <PText style={st.h}>QR code says</PText>
             <Text style={st.found} selectable numberOfLines={8}>{found}</Text>
             <View style={st.row}>
-              {/^https?:\/\//i.test(found) && <PButton hot label="OPEN IN NEW TAB" onPress={() => (onOpen(found), onClose())} />}
-              <PButton small label="COPY" onPress={() => Clipboard.setStringAsync(found)} />
-              <PButton small label="SCAN AGAIN" onPress={() => setFound(null)} />
+              {/^https?:\/\//i.test(found) && <PButton hot label="Open in new tab" onPress={() => (onOpen(found), onClose())} />}
+              <PButton small label="Copy" onPress={() => Clipboard.setStringAsync(found)} />
+              <PButton small label="Scan again" onPress={() => setFound(null)} />
             </View>
           </View>
         ) : (
@@ -127,20 +126,20 @@ function Scanner({ onCode }) {
       ) : (
         <Text style={[st.note, { padding: 24 }]}>Bit Browser needs the camera to scan QR codes. Allow it when Android asks, or in the phone's Settings → Apps → Bit Browser → Permissions.</Text>
       )}
-      <PText style={st.scanLabel}>POINT AT A QR CODE</PText>
+      <PText style={st.scanLabel}>Point at a QR code</PText>
     </View>
   )
 }
 
 const st = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
-  tabs: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, alignItems: 'center' },
+  tabs: { flexDirection: 'row', gap: 8, paddingHorizontal: 12, alignItems: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 20 },
-  h: { ...px(10), color: C.teal },
-  title: { color: C.ink, fontSize: 16, textAlign: 'center' },
-  note: { color: C.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
+  h: { ...px(26), color: C.ink },
+  title: { ...sys(16, 22, '600'), color: C.ink, textAlign: 'center' },
+  note: { ...sys(14, 20), color: C.muted, textAlign: 'center' },
   found: { color: C.ink, fontSize: 15, lineHeight: 22, textAlign: 'center', borderWidth: 2, borderColor: C.edge, padding: 12, alignSelf: 'stretch' },
   row: { flexDirection: 'row', gap: 10, flexWrap: 'wrap', justifyContent: 'center' },
-  cam: { flex: 1, margin: 14, backgroundColor: '#000', borderWidth: 3, borderColor: C.teal, overflow: 'hidden' },
-  scanLabel: { ...px(8), color: '#fff', position: 'absolute', bottom: 16, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.6)', padding: 8 },
+  cam: { flex: 1, margin: 14, backgroundColor: '#000', borderWidth: 4, borderColor: C.teal, overflow: 'hidden' },
+  scanLabel: { ...px(20), color: '#fff', position: 'absolute', bottom: 16, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.6)', padding: 8 },
 })

@@ -2,7 +2,8 @@
 // data: { text, url, title, space, createdAt, editedAt }
 
 import * as Crypto from 'expo-crypto'
-import { putRecord, liveRecords, useStore, getState } from './store'
+import { putRecord, liveRecords , getState } from './store'
+import { useRecords } from './select'
 
 const all = () => liveRecords('notes').filter((r) => r.data)
 const asItem = (r) => ({ id: r.id, ...r.data, space: r.data.space || 'personal' })
@@ -34,7 +35,7 @@ export function removeNote(id) {
 
 /** React hook: notes, newest edit first; pass a Space id to filter, or null for all. */
 export function useNotes(space = null) {
-  useStore((s) => s.records.notes)
+  useRecords('notes')
   return all()
     .map(asItem)
     .filter((n) => !space || n.space === space)

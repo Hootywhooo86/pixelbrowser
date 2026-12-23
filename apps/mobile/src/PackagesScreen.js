@@ -2,15 +2,13 @@
 // to open the carrier's tracking page; ask Bitter to sum up its status.
 
 import { useMemo, useState } from 'react'
-import { Modal, View, Text, Pressable, FlatList, StyleSheet, Alert, Share } from 'react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { View, Text, FlatList, Alert, Share } from 'react-native'
 import { usePackages, addPackage, removePackage, labelPackage, carrierFor, CARRIERS } from './packages'
-import { PButton, PText, Field, PHeader } from './ui'
+import { PButton, PCard, Field, PHeader } from './ui'
+import { FullPage, Dialog, ListRow, Empty, f } from './ScreenFrame'
 import PixelIcon from './PixelIcon'
-import { C, px } from './theme'
 
 export default function PackagesScreen({ visible, onClose, onOpen, onAsk }) {
-  const insets = useSafeAreaInsets()
   const items = usePackages()
   const [number, setNumber] = useState('')
   const [label, setLabel] = useState('')
@@ -22,7 +20,7 @@ export default function PackagesScreen({ visible, onClose, onOpen, onAsk }) {
     for (const key of Object.keys(CARRIERS)) {
       const list = items.filter((p) => p.carrier === key)
       if (!list.length) continue
-      out.push({ key: `h:${key}`, header: `${CARRIERS[key].name.toUpperCase()} · ${list.length}` })
+      out.push({ key: `h:${key}`, header: `${CARRIERS[key].name} · ${list.length}` })
       for (const p of list) out.push({ key: p.id, p })
     }
     return out
@@ -35,94 +33,61 @@ export default function PackagesScreen({ visible, onClose, onOpen, onAsk }) {
     setLabel('')
   }
 
+  const share = (p) => p && Share.share({ message: `${p.carrierName} tracking ${p.number}: ${p.url}` })
+  const remove = (p) =>
+    p &&
+    Alert.alert('Remove package?', p.label || p.number, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => (removePackage(p.id), setEditing(null)) },
+    ])
+
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <View style={[st.wrap, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        <View style={st.head}>
-          <PixelIcon name="download" size={16} color={C.orange} />
-          <PText style={st.title}>PACKAGES</PText>
-          <PButton small label="DONE" onPress={onClose} />
+    <FullPage visible={visible} onClose={onClose} title="Packages">
+      <FlatList
+        data={rows}
+        keyExtractor={(r) => r.key}
+        contentContainerStyle={f.list}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          <PCard>
+            <Field value={number} onChangeText={setNumber} placeholder="Tracking number" autoCapitalize="characters" accessibilityLabel="Tracking number" />
+            <Field value={label} onChangeText={setLabel} placeholder="What is it? (optional)" accessibilityLabel="Package label" />
+            <Text style={f.rowSub}>{number.trim() ? (guess ? `Carrier: ${CARRIERS[guess].name}` : 'Carrier: not recognised yet') : 'Bit Browser also spots tracking numbers on pages for you.'}</Text>
+            <PButton hot icon="plus" label="Add package" onPress={add} disabled={!number.trim()} />
+          </PCard>
+        }
+        renderItem={({ item: r }) =>
+          r.header ? (
+            <PHeader>{r.header}</PHeader>
+          ) : (
+            <ListRow
+              picture={<PixelIcon name="packages" size={32} />}
+              title={r.p.label || r.p.number}
+              sub={`${r.p.label ? `${r.p.number} · ` : ''}${new Date(r.p.addedAt).toLocaleDateString()}`}
+              label={`${r.p.carrierName} ${r.p.number}${r.p.label ? `, ${r.p.label}` : ''}`}
+              onPress={() => onOpen?.(r.p.url)}
+              onLongPress={() => setEditing({ id: r.p.id, label: r.p.label || '' })}
+              hint="Opens the carrier's tracking page. Long-press to rename."
+              actions={[
+                onAsk && { icon: 'bitter', label: 'Ask Bitter for the status', onPress: () => onAsk(r.p.url, r.p) },
+                { icon: 'more', label: `More for ${r.p.label || r.p.number}`, onPress: () => setEditing({ id: r.p.id, label: r.p.label || '' }) },
+              ]}
+            />
+          )
+        }
+        ListEmptyComponent={<Empty title="No packages yet">Add a tracking number above, or open a page with one (like a Shippo label or a shipping email) and tap Track.</Empty>}
+      />
+      <Dialog visible={!!editing} onClose={() => setEditing(null)} title="This package">
+        <Field value={editing?.label || ''} onChangeText={(t) => setEditing((e) => ({ ...e, label: t }))} placeholder="Name, e.g. Blue lamp for Sam" accessibilityLabel="Package name" />
+        <View style={f.actions}>
+          <PButton hot label="Save" onPress={() => (labelPackage(editing.id, editing.label), setEditing(null))} />
+          <PButton label="Cancel" onPress={() => setEditing(null)} />
         </View>
-        <View style={st.addBox}>
-          <Field value={number} onChangeText={setNumber} placeholder="Tracking number" autoCapitalize="characters" accessibilityLabel="Tracking number" />
-          <Field value={label} onChangeText={setLabel} placeholder="What is it? (optional)" accessibilityLabel="Package label" style={{ marginTop: 6 }} />
-          <View style={st.addRow}>
-            <Text style={st.muted} numberOfLines={1}>{number.trim() ? (guess ? `Carrier: ${CARRIERS[guess].name}` : 'Carrier: not recognised yet') : 'Bit Browser also spots tracking numbers on pages for you.'}</Text>
-            <PButton small hot icon="plus" label="ADD" onPress={add} disabled={!number.trim()} />
-          </View>
+        <View style={f.actions}>
+          <PButton small icon="share" label="Share link" onPress={() => share(items.find((p) => p.id === editing.id))} />
+          <PButton small tone="danger" label="Remove" onPress={() => remove(items.find((p) => p.id === editing.id))} />
         </View>
-        <FlatList
-          data={rows}
-          keyExtractor={(r) => r.key}
-          contentContainerStyle={st.body}
-          keyboardShouldPersistTaps="handled"
-          renderItem={({ item: r }) =>
-            r.header ? (
-              <PHeader color={C.orange} style={{ marginTop: 10 }}>{r.header}</PHeader>
-            ) : (
-              <Pressable
-                onPress={() => onOpen?.(r.p.url)}
-                onLongPress={() => setEditing({ id: r.p.id, label: r.p.label || '' })}
-                style={({ pressed }) => [st.row, pressed && { backgroundColor: C.edge }]}
-                accessibilityRole="button"
-                accessibilityLabel={`${r.p.carrierName} ${r.p.number}${r.p.label ? `, ${r.p.label}` : ''}`}
-                accessibilityHint="Opens the carrier's tracking page. Long-press to rename."
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={st.rowTitle} numberOfLines={1}>{r.p.label || r.p.number}</Text>
-                  <Text style={st.rowSub} numberOfLines={1}>{r.p.label ? `${r.p.number} · ` : ''}{new Date(r.p.addedAt).toLocaleDateString()}</Text>
-                </View>
-                {onAsk && (
-                  <Pressable onPress={() => onAsk(r.p.url, r.p)} hitSlop={8} style={st.icon} accessibilityLabel="Ask Bitter for the status">
-                    <PixelIcon name="bitter" size={14} color={C.teal} />
-                  </Pressable>
-                )}
-                <Pressable onPress={() => Share.share({ message: `${r.p.carrierName} tracking ${r.p.number}: ${r.p.url}` })} hitSlop={8} style={st.icon} accessibilityLabel="Share tracking link">
-                  <PixelIcon name="share" size={14} color={C.muted} />
-                </Pressable>
-                <Pressable
-                  onPress={() => Alert.alert('Remove package?', r.p.label || r.p.number, [{ text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => removePackage(r.p.id) }])}
-                  hitSlop={8}
-                  style={st.icon}
-                  accessibilityLabel="Remove package"
-                >
-                  <PixelIcon name="close" size={12} color={C.muted} />
-                </Pressable>
-              </Pressable>
-            )
-          }
-          ListEmptyComponent={<Text style={st.empty}>No packages yet. Add a tracking number above, or open a page with one (like a Shippo label or a shipping email) and tap TRACK.</Text>}
-        />
-        <Modal visible={!!editing} transparent animationType="fade" onRequestClose={() => setEditing(null)} statusBarTranslucent>
-          <View style={st.scrim}>
-            <View style={st.sheet}>
-              <PText>NAME THIS PACKAGE</PText>
-              <Field value={editing?.label || ''} onChangeText={(t) => setEditing((e) => ({ ...e, label: t }))} placeholder="e.g. Blue lamp for Sam" autoFocus />
-              <View style={st.addRow}>
-                <PButton small label="CANCEL" onPress={() => setEditing(null)} />
-                <PButton small hot label="SAVE" onPress={() => (labelPackage(editing.id, editing.label), setEditing(null))} />
-              </View>
-            </View>
-          </View>
-        </Modal>
-      </View>
-    </Modal>
+      </Dialog>
+    </FullPage>
   )
 }
-
-const st = StyleSheet.create({
-  wrap: { flex: 1, backgroundColor: C.bg },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: C.panel, borderBottomWidth: 3, borderBottomColor: C.edge },
-  title: { flex: 1, ...px(10) },
-  addBox: { padding: 14, paddingBottom: 6, borderBottomWidth: 2, borderBottomColor: C.edge },
-  addRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 8 },
-  muted: { flex: 1, color: C.muted, fontSize: 12, lineHeight: 16 },
-  body: { padding: 14, paddingBottom: 40 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 56, paddingHorizontal: 10, paddingVertical: 8, borderWidth: 2, borderColor: C.edge, backgroundColor: C.panel, marginBottom: 6 },
-  rowTitle: { color: C.ink, fontSize: 15, lineHeight: 20, includeFontPadding: false },
-  rowSub: { color: C.muted, fontSize: 12, lineHeight: 16, includeFontPadding: false },
-  icon: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
-  empty: { color: C.muted, textAlign: 'center', paddingVertical: 40, paddingHorizontal: 10, lineHeight: 20 },
-  scrim: { flex: 1, backgroundColor: 'rgba(5,5,15,0.7)', justifyContent: 'center', padding: 16 },
-  sheet: { backgroundColor: C.panel, borderWidth: 3, borderColor: C.edge, padding: 16, gap: 10 },
-})

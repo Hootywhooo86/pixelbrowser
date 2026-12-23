@@ -3,7 +3,7 @@
 
 import { useState } from 'react'
 import { View, Text, Alert } from 'react-native'
-import { useStore } from './store'
+import { useSlice } from './select'
 import { enableKids, changeKids, disableKids, verifyPin, minutesLeft } from './kids'
 import { KID_SAFE } from './web-tools-core'
 import { PButton, Field, PCard } from './ui'
@@ -15,7 +15,7 @@ const list = (text) => String(text).split(/[\s,]+/).map((x) => x.trim().toLowerC
 
 /** Props: visible, onClose (or modal={false} to embed in Settings). */
 export default function KidsScreen({ visible = true, onClose, modal = true }) {
-  const k = useStore((s) => s.kids) || {}
+  const k = useSlice('kids') || {}
   const [pin, setPin] = useState('')
   const [unlocked, setUnlocked] = useState(false)
   const [mode, setMode] = useState(k.mode || 'block')
@@ -38,7 +38,7 @@ export default function KidsScreen({ visible = true, onClose, modal = true }) {
   const left = minutesLeft()
 
   return (
-    <ScreenFrame visible={visible} onClose={onClose} title="KIDS MODE" icon="lock" modal={modal}>
+    <ScreenFrame visible={visible} onClose={onClose} title="Kids mode" icon="lock" modal={modal}>
       <Note>
         {[
           'For a child using this phone:',
@@ -51,22 +51,22 @@ export default function KidsScreen({ visible = true, onClose, modal = true }) {
       </Note>
       {k.on && (
         <PCard color={C.orange}>
-          <Text style={f.rowTitle}>Kids mode is ON</Text>
+          <Text style={f.rowTitle}>Kids mode is on</Text>
           <Text style={f.rowSub}>{k.limitMinutes ? `${left === Infinity ? k.limitMinutes : left} of ${k.limitMinutes} minutes left today` : 'No time limit'}</Text>
           {!unlocked && (
             <View style={[f.actions, { marginTop: 8 }]}>
               <Field value={pin} onChangeText={setPin} placeholder="PIN" keyboardType="number-pad" secureTextEntry maxLength={8} style={{ width: 140 }} accessibilityLabel="Kids mode PIN" />
-              <PButton small hot label="UNLOCK SETTINGS" disabled={pin.length < 4} onPress={() => run(async () => { if (!(await verifyPin(pin))) throw new Error('Wrong PIN.'); setUnlocked(true) })} />
+              <PButton small hot label="Unlock settings" disabled={pin.length < 4} onPress={() => run(async () => { if (!(await verifyPin(pin))) throw new Error('Wrong PIN.'); setUnlocked(true) })} />
             </View>
           )}
         </PCard>
       )}
       {editable && (
         <>
-          <Label>SITES</Label>
+          <Label>Sites</Label>
           <View style={f.actions}>
-            <PButton small hot={mode === 'block'} label="BLOCK SOME SITES" onPress={() => setMode('block')} />
-            <PButton small hot={mode === 'allow'} label="ONLY ALLOWED SITES" onPress={() => setMode('allow')} />
+            <PButton small hot={mode === 'block'} label="Block some sites" onPress={() => setMode('block')} />
+            <PButton small hot={mode === 'allow'} label="Only allowed sites" onPress={() => setMode('allow')} />
           </View>
           {mode === 'allow' ? (
             <>
@@ -79,22 +79,22 @@ export default function KidsScreen({ visible = true, onClose, modal = true }) {
               <Field value={block} onChangeText={setBlock} multiline placeholder={'tiktok.com\nreddit.com'} accessibilityLabel="Blocked sites" />
             </>
           )}
-          <Label>DAILY TIME LIMIT</Label>
+          <Label>Daily time limit</Label>
           <View style={f.actions}>
             {LIMITS.map((m) => (
-              <PButton key={m} small hot={limit === m} label={m ? `${m} MIN` : 'NO LIMIT'} onPress={() => setLimit(m)} />
+              <PButton key={m} small hot={limit === m} label={m ? `${m} min` : 'No limit'} onPress={() => setLimit(m)} />
             ))}
           </View>
           {!k.on ? (
             <PCard>
-              <Label>CHOOSE A PIN</Label>
+              <Label>Choose a PIN</Label>
               <Field value={pin} onChangeText={setPin} placeholder="4–8 digits" keyboardType="number-pad" secureTextEntry maxLength={8} accessibilityLabel="New PIN" />
-              <PButton style={{ marginTop: 8 }} hot label="TURN ON KIDS MODE" disabled={pin.length < 4} onPress={() => run(() => enableKids(pin, settings()), 'Kids mode is on.')} />
+              <PButton style={{ marginTop: 8 }} hot label="Turn on kids mode" disabled={pin.length < 4} onPress={() => run(() => enableKids(pin, settings()), 'Kids mode is on.')} />
             </PCard>
           ) : (
             <View style={f.actions}>
-              <PButton hot label="SAVE" onPress={() => run(() => changeKids(pin, settings()), 'Saved.')} />
-              <PButton label="TURN OFF" onPress={() => Alert.alert('Turn off kids mode?', '', [{ text: 'Cancel', style: 'cancel' }, { text: 'Turn off', style: 'destructive', onPress: () => run(() => disableKids(pin).then(() => setUnlocked(false)), 'Kids mode is off.') }])} />
+              <PButton hot label="Save" onPress={() => run(() => changeKids(pin, settings()), 'Saved.')} />
+              <PButton label="Turn off" onPress={() => Alert.alert('Turn off kids mode?', '', [{ text: 'Cancel', style: 'cancel' }, { text: 'Turn off', style: 'destructive', onPress: () => run(() => disableKids(pin).then(() => setUnlocked(false)), 'Kids mode is off.') }])} />
             </View>
           )}
         </>

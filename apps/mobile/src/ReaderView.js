@@ -2,13 +2,12 @@
 // text size and font choices remembered on this phone.
 
 import { useEffect, useMemo, useState } from 'react'
-import { Modal, View, Text, StyleSheet } from 'react-native'
+import { Modal, View, StyleSheet } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { PButton } from './ui'
-import PixelIcon from './PixelIcon'
-import { C, px } from './theme'
+import { PButton, ScreenHead } from './ui'
+import { C } from './theme'
 import { readerHtml } from './reader'
 
 const KEY = 'bit-reader-v1'
@@ -41,14 +40,17 @@ export default function ReaderView({ visible, article, onClose, onOpen }) {
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <View style={[st.wrap, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        <View style={st.head}>
-          <PixelIcon name="home" size={14} color={C.teal} />
-          <Text style={st.title} numberOfLines={1}>READER</Text>
-          <PButton small label="A-" onPress={() => step(-1)} accessibilityLabel="Smaller text" />
-          <PButton small label="A+" onPress={() => step(1)} accessibilityLabel="Bigger text" />
-          <PButton small label={prefs.serif ? 'SERIF' : 'SANS'} onPress={() => change({ serif: !prefs.serif })} accessibilityLabel="Switch font" />
-          <PButton small hot label="DONE" onPress={onClose} />
-        </View>
+        <ScreenHead
+          title="Reader"
+          onBack={onClose}
+          right={
+            <View style={{ flexDirection: 'row', gap: 6, marginRight: 8 }}>
+              <PButton small label="A-" onPress={() => step(-1)} accessibilityLabel="Smaller text" />
+              <PButton small label="A+" onPress={() => step(1)} accessibilityLabel="Bigger text" />
+              <PButton small label={prefs.serif ? 'Serif' : 'Sans'} onPress={() => change({ serif: !prefs.serif })} accessibilityLabel="Switch font" />
+            </View>
+          }
+        />
         <WebView
           style={{ flex: 1, backgroundColor: C.bg }}
           originWhitelist={['*']}
@@ -69,6 +71,4 @@ export default function ReaderView({ visible, article, onClose, onOpen }) {
 
 const st = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: C.bg },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: C.panel, borderBottomWidth: 3, borderBottomColor: C.edge },
-  title: { flex: 1, ...px(9), color: C.ink },
 })

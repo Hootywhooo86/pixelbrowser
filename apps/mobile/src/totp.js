@@ -9,7 +9,8 @@ import * as SecureStore from 'expo-secure-store'
 import * as Crypto from 'expo-crypto'
 import { useSyncExternalStore } from 'react'
 import { totp, parseOtpauth, base32Decode, secondsLeft } from '@pixelbrowser/tools-core'
-import { getState, update, putRecord, useStore } from './store'
+import { getState, update, putRecord } from './store'
+import { useSlice } from './select'
 import { registerSecretCollection } from './passwords'
 
 const KEY = (id) => `totp_${id}`
@@ -28,7 +29,7 @@ export function totpIndex() {
   return getState().totpIndex || []
 }
 
-export const useTotpIndex = () => useStore((s) => s.totpIndex || [])
+export const useTotpIndex = () => useSlice('totpIndex') || []
 
 async function storeTotp(id, data, { sync = true } = {}) {
   const entry = { ...clean(data), updatedAt: data.updatedAt || Date.now() }

@@ -4,9 +4,10 @@
 
 import { useState } from 'react'
 import { View, Text, StyleSheet } from 'react-native'
-import { useStore, update } from './store'
+import { update } from './store'
+import { useSlice } from './select'
 import { PButton, Field } from './ui'
-import { C, px } from './theme'
+import { C, px, sys } from './theme'
 
 export const BUSINESS_FIELDS = [
   ['company', 'Company'],
@@ -108,7 +109,7 @@ export function fillBusinessJS(profile) {
 
 /** Settings editor for the business details. */
 export function BusinessProfileForm() {
-  const saved = useStore((s) => s.businessProfile) || {}
+  const saved = useSlice('businessProfile') || {}
   const [draft, setDraft] = useState(saved)
   const [done, setDone] = useState(false)
   const set = (k, v) => {
@@ -138,12 +139,11 @@ export function BusinessProfileForm() {
         </View>
       ))}
       <View style={st.row}>
-        <PButton hot icon="star" label="SAVE" onPress={save} />
-        {done && <Text style={st.ok}>SAVED</Text>}
+        <PButton hot label="Save" onPress={save} />
+        {done && <Text style={st.ok}>Saved</Text>}
         {!!Object.keys(saved).length && (
           <PButton
-            small
-            label="CLEAR"
+            label="Clear"
             onPress={() => {
               update((s) => (s.businessProfile = null))
               setDraft({})
@@ -158,9 +158,9 @@ export function BusinessProfileForm() {
 
 const st = StyleSheet.create({
   wrap: { gap: 10 },
-  note: { color: C.muted, fontSize: 13, lineHeight: 19 },
+  note: { ...sys(14, 20), color: C.muted },
   field: { gap: 4 },
-  label: { color: C.ink, fontSize: 13 },
+  label: { ...sys(14, 19), color: C.muted },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 6 },
   ok: { ...px(8), color: C.teal },
 })

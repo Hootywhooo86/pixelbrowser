@@ -1,10 +1,12 @@
 // Settings → Downloads: files saved from web pages.
 
 import { useState } from 'react'
-import { View, Text, StyleSheet, Alert, ScrollView, Share } from 'react-native'
+import { View, Text, Alert, ScrollView, Share } from 'react-native'
 import { useDownloads, openDownload, shareDownload, deleteDownload, formatSize, isPdf, openPdf, printDownload, useDownloadLog } from './downloads'
-import { PButton, PText } from './ui'
-import { C } from './theme'
+import { PButton, PText, PCard, PProgress, IconButton } from './ui'
+import { Empty, f } from './ScreenFrame'
+import PixelIcon from './PixelIcon'
+import { C, sys } from './theme'
 
 const run = (fn) => fn().catch((e) => Alert.alert("Couldn't do that", String(e?.message || e)))
 
@@ -21,14 +23,14 @@ export default function DownloadsScreen({ scroll = false, bottomInset = 0 }) {
   )
   if (!scroll) return body
   return (
-    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 16 + bottomInset }} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={[f.list, { paddingBottom: 24 + bottomInset }]} keyboardShouldPersistTaps="handled">
       {body}
     </ScrollView>
   )
 }
 
 // What sites did when you tapped download buttons: helps explain a download
-// that didn't happen. In memory only; shared only if you tap SHARE.
+// that didn't happen. In memory only; shared only if you tap Share.
 function TroubleshootLog() {
   const log = useDownloadLog()
   const [open, setOpen] = useState(false)
@@ -37,61 +39,47 @@ function TroubleshootLog() {
   return (
     <View style={{ marginTop: 18, gap: 8 }}>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-        <PText style={{ color: C.muted, flex: 1 }}>DOWNLOAD LOG</PText>
-        <PButton small label={open ? 'HIDE' : 'SHOW'} onPress={() => setOpen(!open)} />
-        <PButton small label="SHARE" onPress={() => Share.share({ message: `Bit Browser download log\n\n${text}` }).catch(() => {})} />
+        <PText style={{ color: C.muted, flex: 1 }}>Download log</PText>
+        <PButton small label={open ? 'Hide' : 'Show'} onPress={() => setOpen(!open)} />
+        <PButton small label="Share" onPress={() => Share.share({ message: `Bit Browser download log\n\n${text}` }).catch(() => {})} />
       </View>
-      {open && <Text style={[st.muted, { fontSize: 11, lineHeight: 15 }]} selectable>{text}</Text>}
+      {open && <Text style={{ ...sys(12, 17), color: C.muted }} selectable>{text}</Text>}
     </View>
   )
 }
 
 function DownloadsList() {
   const list = useDownloads()
-  if (!list.length) {
-    return (
-      <View style={st.empty}>
-        <PText style={{ color: C.muted }}>NO DOWNLOADS YET</PText>
-        <Text style={[st.muted, { textAlign: 'center' }]}>Tap a file link on a web page (a shipping label PDF, an APK, a ZIP…) and it's saved here. PDFs open in the viewer.</Text>
-      </View>
-    )
-  }
+  if (!list.length) return <Empty title="No downloads yet">Tap a file link on a web page (a shipping label PDF, an APK, a ZIP) and it's saved here. PDFs open in the viewer.</Empty>
   return (
-    <View style={st.list}>
+    <View style={{ gap: 8 }}>
       {list.map((d) => {
         const pct = Math.round((d.progress || 0) * 100)
         const status =
           d.status === 'downloading' ? `Downloading… ${d.progress ? `${pct}%` : ''}` : d.status === 'failed' ? `Failed${d.error ? `: ${d.error}` : ''}` : formatSize(d.size) || 'Done'
+        const pdf = isPdf(d)
         return (
-          <View key={d.id} style={st.item}>
-            <Text style={st.name} numberOfLines={2}>{d.filename}</Text>
-            <Text style={[st.muted, d.status === 'failed' && { color: C.pink }]} numberOfLines={2}>{status}</Text>
-            {d.status === 'downloading' && (
-              <View style={st.bar} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: pct }}>
-                <View style={[st.fill, { width: `${Math.max(pct, 3)}%` }]} />
+          <PCard key={d.id}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <PixelIcon name={d.status === 'failed' ? 'warning' : pdf ? 'pdf' : 'downloads'} size={32} />
+              <View style={{ flex: 1 }}>
+                <Text style={f.rowTitle} numberOfLines={2}>{d.filename}</Text>
+                <Text style={[f.rowSub, d.status === 'failed' && { color: C.pink }]} numberOfLines={2}>{status}</Text>
+              </View>
+              <IconButton icon={d.status === 'downloading' ? 'close' : 'trash'} label={`${d.status === 'downloading' ? 'Cancel' : 'Delete'} ${d.filename}`} onPress={() => run(() => deleteDownload(d.id))} />
+            </View>
+            {d.status === 'downloading' && <PProgress value={Math.max(d.progress || 0, 0.04)} segments={24} />}
+            {d.status === 'done' && (
+              <View style={f.actions}>
+                {pdf && <PButton small hot label="View" onPress={() => openPdf(d)} />}
+                {pdf && <PButton small icon="print" label="Print" onPress={() => run(() => printDownload(d))} />}
+                <PButton small hot={!pdf} label={pdf ? 'Open with' : 'Open'} onPress={() => run(() => openDownload(d))} />
+                <PButton small icon="share" label="Share" onPress={() => run(() => shareDownload(d))} />
               </View>
             )}
-            <View style={st.row}>
-              {d.status === 'done' && isPdf(d) && <PButton small hot label="VIEW" onPress={() => openPdf(d)} />}
-              {d.status === 'done' && isPdf(d) && <PButton small label="PRINT" onPress={() => run(() => printDownload(d))} />}
-              {d.status === 'done' && <PButton small hot={!isPdf(d)} label={isPdf(d) ? 'OPEN WITH' : 'OPEN'} onPress={() => run(() => openDownload(d))} />}
-              {d.status === 'done' && <PButton small label="SHARE" onPress={() => run(() => shareDownload(d))} />}
-              <PButton small label={d.status === 'downloading' ? 'CANCEL' : 'DELETE'} onPress={() => run(() => deleteDownload(d.id))} />
-            </View>
-          </View>
+          </PCard>
         )
       })}
     </View>
   )
 }
-
-const st = StyleSheet.create({
-  empty: { padding: 20, gap: 10, alignItems: 'center' },
-  list: { gap: 10 },
-  item: { borderWidth: 3, borderColor: C.edge, backgroundColor: C.panel, padding: 10, gap: 6 },
-  name: { color: C.ink, fontWeight: '600', fontSize: 15 },
-  muted: { color: C.muted, fontSize: 13, textAlign: 'left' },
-  bar: { height: 8, backgroundColor: C.bg, borderWidth: 2, borderColor: C.edge },
-  fill: { height: '100%', backgroundColor: C.teal },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
-})

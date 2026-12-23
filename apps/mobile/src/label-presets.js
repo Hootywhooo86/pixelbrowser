@@ -6,7 +6,8 @@
 // iPhone can print straight to the remembered printer.
 
 import { Platform } from 'react-native'
-import { getState, update, useStore } from './store'
+import { getState, update } from './store'
+import { useSlice } from './select'
 
 export const PAPERS = {
   '4x6': { label: '4×6 LABEL', width: 288, height: 432 }, // points (72/in)
@@ -16,7 +17,7 @@ export const PAPERS = {
 const DEFAULT = { paper: '4x6', orientation: 'portrait', printerUrl: '', printerName: '' }
 
 export const getPreset = () => ({ ...DEFAULT, ...(getState().labelPreset || {}) })
-export const usePreset = () => ({ ...DEFAULT, ...(useStore((s) => s.labelPreset) || {}) })
+export const usePreset = () => ({ ...DEFAULT, ...(useSlice('labelPreset') || {}) })
 
 export function setPreset(change) {
   update((s) => (s.labelPreset = { ...DEFAULT, ...(s.labelPreset || {}), ...change }))

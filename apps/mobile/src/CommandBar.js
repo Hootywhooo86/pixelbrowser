@@ -7,50 +7,52 @@
 
 import { memo, useMemo } from 'react'
 import { View, Text, Pressable, FlatList, StyleSheet, Keyboard } from 'react-native'
-import { liveRecords, useStore } from './store'
+import { useRecords } from './select'
 import { useBookmarks } from './bookmarks'
 import PixelIcon from './PixelIcon'
-import { C, px } from './theme'
+import PixelFrame from './pixel/PixelFrame'
+import { IconButton } from './ui'
+import { C, px, sys } from './theme'
 
 export const ACTIONS = [
-  { id: 'newTab', title: 'New tab', icon: 'plus', words: 'open' },
-  { id: 'newPrivateTab', title: 'New private tab', icon: 'lock', words: 'incognito' },
-  { id: 'find', title: 'Find in page', icon: 'search', words: 'search text' },
-  { id: 'reader', title: 'Reader mode', icon: 'home', words: 'article read' },
-  { id: 'readLater', title: 'Read later', icon: 'bookmark', words: 'save reading list' },
-  { id: 'translate', title: 'Translate page', icon: 'bitter', words: 'language' },
+  { id: 'newTab', title: 'New tab', icon: 'newtab', words: 'open' },
+  { id: 'newPrivateTab', title: 'New private tab', icon: 'private', words: 'incognito' },
+  { id: 'find', title: 'Find in page', icon: 'find', words: 'search text' },
+  { id: 'reader', title: 'Reader mode', icon: 'reader', words: 'article read' },
+  { id: 'readLater', title: 'Read later', icon: 'later', words: 'save reading list' },
+  { id: 'translate', title: 'Translate page', icon: 'translate', words: 'language' },
   { id: 'print', title: 'Print page', icon: 'print', words: 'paper' },
   { id: 'savePdf', title: 'Save page as PDF', icon: 'pdf', words: 'download' },
-  { id: 'pin', title: 'Pin / unpin this tab', icon: 'bookmark', words: 'keep' },
+  { id: 'pin', title: 'Pin / unpin this tab', icon: 'pin', words: 'keep' },
   { id: 'bookmark', title: 'Bookmark this page', icon: 'star', words: 'favourite favorite save' },
-  { id: 'saveNote', title: 'Save page to notes', icon: 'star', words: 'clip note' },
+  { id: 'saveNote', title: 'Save page to notes', icon: 'clip', words: 'clip note' },
   { id: 'askBitter', title: 'Ask Bitter', icon: 'bitter', words: 'ai question summarize' },
-  { id: 'takeOver', title: 'Let Bitter take over', icon: 'bitter', words: 'agent' },
-  { id: 'packages', title: 'Packages', icon: 'download', words: 'tracking shipping parcel' },
-  { id: 'notes', title: 'Notes', icon: 'star', words: 'clips' },
-  { id: 'readingList', title: 'Reading list', icon: 'bookmark', words: 'read later offline' },
-  { id: 'bookmarks', title: 'Bookmarks', icon: 'bookmark', words: '' },
-  { id: 'history', title: 'History', icon: 'reload', words: 'visited' },
-  { id: 'downloads', title: 'Downloads', icon: 'download', words: 'files pdf' },
-  { id: 'reopenClosed', title: 'Reopen closed tab', icon: 'back', words: 'undo' },
-  { id: 'thisSite', title: 'This site settings', icon: 'settings', words: 'permissions camera desktop' },
-  { id: 'qr', title: 'QR code for this page', icon: 'share', words: 'share scan' },
-  { id: 'scanQr', title: 'Scan QR code', icon: 'search', words: 'camera barcode' },
-  { id: 'hideElement', title: 'Hide part of this page', icon: 'close', words: 'block element annoying banner popup' },
-  { id: 'homeScreen', title: 'Add to home screen', icon: 'home', words: 'shortcut icon app' },
-  { id: 'desktopSite', title: 'Desktop / mobile site', icon: 'home', words: '' },
-  { id: 'fillBusiness', title: 'Fill business details', icon: 'star', words: 'form address company' },
-  { id: 'backup', title: 'Back up everything', icon: 'download', words: 'export restore' },
+  { id: 'takeOver', title: 'Let Bitter take over', icon: 'takeover', words: 'agent' },
+  { id: 'packages', title: 'Packages', icon: 'packages', words: 'tracking shipping parcel' },
+  { id: 'notes', title: 'Notes', icon: 'notes', words: 'clips' },
+  { id: 'readingList', title: 'Reading list', icon: 'readinglist', words: 'read later offline' },
+  { id: 'bookmarks', title: 'Bookmarks', icon: 'bookmarks', words: '' },
+  { id: 'history', title: 'History', icon: 'history', words: 'visited' },
+  { id: 'downloads', title: 'Downloads', icon: 'downloads', words: 'files pdf' },
+  { id: 'reopenClosed', title: 'Reopen closed tab', icon: 'undo', words: 'undo' },
+  { id: 'thisSite', title: 'This site settings', icon: 'site', words: 'permissions camera desktop' },
+  { id: 'qr', title: 'QR code for this page', icon: 'qr', words: 'share scan' },
+  { id: 'scanQr', title: 'Scan QR code', icon: 'scan', words: 'camera barcode' },
+  { id: 'hideElement', title: 'Hide part of this page', icon: 'hide', words: 'block element annoying banner popup' },
+  { id: 'homeScreen', title: 'Add to home screen', icon: 'addhome', words: 'shortcut icon app' },
+  { id: 'desktopSite', title: 'Desktop / mobile site', icon: 'desktop', words: '' },
+  { id: 'fillBusiness', title: 'Fill business details', icon: 'briefcase', words: 'form address company' },
+  { id: 'backup', title: 'Back up everything', icon: 'backup', words: 'export restore' },
   { id: 'panic', title: 'Panic: wipe private tabs', icon: 'panic', words: 'clear history' },
   { id: 'settings', title: 'Settings', icon: 'settings', words: 'preferences' },
 ]
 
 // Settings pages (ids match SettingsScreen's sections).
 export const SETTINGS_PAGES = [
-  ['shields', 'Shields & privacy'], ['ai', 'Bitter AI'], ['sync', 'Sync'], ['family', '128bit family'],
+  ['shields', 'Shields and privacy'], ['ai', 'Bitter AI'], ['sync', 'Sync'], ['family', '128bit family'],
   ['search', 'Search engines'], ['homepage', 'Homepage'], ['report', 'Privacy report'], ['sites', 'Site settings'],
   ['downloads', 'Downloads'], ['default', 'Default browser'], ['tabs', 'Tabs and tab groups'], ['media', 'Media'],
-  ['appearance', 'Appearance'], ['ntp', 'New tab page'], ['a11y', 'Accessibility / text size'], ['languages', 'Languages'],
+  ['appearance', 'Themes and sounds'], ['ntp', 'New tab page'], ['a11y', 'Accessibility / text size'], ['languages', 'Languages'],
   ['passwords', 'Bit Password Manager'], ['autofill', 'Autofill services'], ['cards', 'Payment methods'], ['addresses', 'Addresses'],
   ['business', 'Business details'], ['about', 'About Bit Browser / updates'], ['crash', 'Crash reports'],
 ].map(([id, title]) => ({ id, title }))
@@ -86,20 +88,20 @@ const hostOf = (url) => {
 function CommandBar({ query, tabs = [], onAction, onClose }) {
   const q = String(query || '').replace(/^>\s*/, '').trim().toLowerCase()
   const bookmarks = useBookmarks()
-  useStore((s) => s.records.history)
+  const history = useRecords('history')
 
   const results = useMemo(() => {
     const out = []
     const add = (kind, item, score, bonus = 0) => score > 0 && out.push({ kind, score: score + bonus, ...item })
     for (const a of ACTIONS) add('action', { key: `a:${a.id}`, title: a.title, sub: 'Action', icon: a.icon, action: a.id }, Math.max(matchScore(q, a.title), matchScore(q, a.words, false) * 0.8), 5)
     for (const t of tabs) add('tab', { key: `t:${t.id}`, title: t.title || 'New tab', sub: `${t.private ? 'Private tab' : 'Open tab'} · ${hostOf(t.url)}`, icon: 'tabs', action: 'tab', arg: t.id }, Math.max(matchScore(q, t.title), matchScore(q, t.url, false)), 3)
-    for (const b of bookmarks) add('bookmark', { key: `b:${b.id}`, title: b.title || b.url, sub: `Bookmark · ${hostOf(b.url)}`, icon: 'star', action: 'open', arg: b.url }, Math.max(matchScore(q, b.title), matchScore(q, b.url, false)))
+    for (const b of bookmarks) add('bookmark', { key: `b:${b.id}`, title: b.title || b.url, sub: `Bookmark · ${hostOf(b.url)}`, icon: 'bookmarks', action: 'open', arg: b.url }, Math.max(matchScore(q, b.title), matchScore(q, b.url, false)))
     if (q)
-      for (const r of liveRecords('history').slice(-800))
-        add('history', { key: `h:${r.id}`, title: r.data.title || r.data.url, sub: `History · ${hostOf(r.data.url)}`, icon: 'reload', action: 'open', arg: r.data.url }, Math.max(matchScore(q, r.data.title), matchScore(q, r.data.url, false)), -5)
+      for (const r of history.slice(-800))
+        add('history', { key: `h:${r.id}`, title: r.data.title || r.data.url, sub: `History · ${hostOf(r.data.url)}`, icon: 'history', action: 'open', arg: r.data.url }, Math.max(matchScore(q, r.data.title), matchScore(q, r.data.url, false)), -5)
     for (const p of SETTINGS_PAGES) add('settings', { key: `s:${p.id}`, title: p.title, sub: 'Settings', icon: 'settings', action: 'settings', arg: p.id }, matchScore(q, p.title))
     return out.sort((a, b) => b.score - a.score).slice(0, q ? 40 : 14)
-  }, [q, tabs, bookmarks])
+  }, [q, tabs, bookmarks, history.length])
 
   const run = (r) => {
     Keyboard.dismiss()
@@ -108,20 +110,18 @@ function CommandBar({ query, tabs = [], onAction, onClose }) {
   }
 
   return (
-    <View style={st.box} accessibilityLabel="Command bar">
+    <PixelFrame variant="panel" style={st.box} accessibilityLabel="Command bar">
       <View style={st.head}>
-        <Text style={st.headText} numberOfLines={1}>{q ? `> ${q}` : '> TYPE A TAB, PAGE, SETTING OR ACTION'}</Text>
-        <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close command bar">
-          <PixelIcon name="close" size={12} color={C.muted} />
-        </Pressable>
+        <Text style={st.headText} numberOfLines={1}>{q ? `> ${q}` : 'Type a tab, page, setting or action'}</Text>
+        <IconButton icon="close" label="Close command bar" onPress={onClose} />
       </View>
       <FlatList
         data={results}
         keyExtractor={(r) => r.key}
         keyboardShouldPersistTaps="always"
         renderItem={({ item: r, index }) => (
-          <Pressable onPress={() => run(r)} style={({ pressed }) => [st.row, index === 0 && q && st.first, pressed && { backgroundColor: C.edge }]} accessibilityRole="button" accessibilityLabel={`${r.title}, ${r.sub}`}>
-            <PixelIcon name={r.icon} size={14} color={r.kind === 'action' ? C.orange : C.teal} />
+          <Pressable onPress={() => run(r)} style={({ pressed }) => [st.row, ((index === 0 && q) || pressed) && { backgroundColor: C.hover }]} accessibilityRole="button" accessibilityLabel={`${r.title}, ${r.sub}`}>
+            <PixelIcon name={r.icon} size={32} />
             <View style={{ flex: 1 }}>
               <Text style={st.title} numberOfLines={1}>{r.title}</Text>
               <Text style={st.sub} numberOfLines={1}>{r.sub}</Text>
@@ -130,7 +130,7 @@ function CommandBar({ query, tabs = [], onAction, onClose }) {
         )}
         ListEmptyComponent={<Text style={st.empty}>Nothing matches “{q}”.</Text>}
       />
-    </View>
+    </PixelFrame>
   )
 }
 
@@ -157,12 +157,11 @@ export function firstResult(query, tabs = []) {
 }
 
 const st = StyleSheet.create({
-  box: { position: 'absolute', left: 8, right: 8, top: 0, maxHeight: 420, backgroundColor: C.panel, borderWidth: 3, borderColor: C.teal, borderRightWidth: 6, borderBottomWidth: 6, borderRightColor: '#05050f', borderBottomColor: '#05050f', zIndex: 50, elevation: 12 },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, height: 36, borderBottomWidth: 2, borderBottomColor: C.edge },
-  headText: { flex: 1, ...px(7), color: C.teal },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, minHeight: 48, borderBottomWidth: 1, borderBottomColor: C.edge },
-  first: { backgroundColor: C.bg },
-  title: { color: C.ink, fontSize: 15, lineHeight: 20, includeFontPadding: false },
-  sub: { color: C.muted, fontSize: 11, lineHeight: 15, includeFontPadding: false },
-  empty: { color: C.muted, padding: 16, textAlign: 'center' },
+  box: { position: 'absolute', left: 8, right: 8, top: 0, maxHeight: 420, paddingHorizontal: 6, paddingTop: 6, paddingBottom: 8, zIndex: 50, elevation: 12 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 10, minHeight: 48 },
+  headText: { flex: 1, ...px(20), color: C.muted },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10, minHeight: 56, borderTopWidth: 2, borderTopColor: C.hover },
+  title: { ...sys(16, 21, '500'), color: C.ink },
+  sub: { ...sys(13, 17), color: C.muted },
+  empty: { ...sys(15, 21), color: C.muted, padding: 16, textAlign: 'center' },
 })

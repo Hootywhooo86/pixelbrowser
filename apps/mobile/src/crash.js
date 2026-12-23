@@ -5,8 +5,9 @@
 import { View, Text, Share, StyleSheet, ScrollView } from 'react-native'
 import Constants from 'expo-constants'
 import { getState, update, useStore } from './store'
+import { useSlice } from './select'
 import { PButton } from './ui'
-import { C, px } from './theme'
+import { C, px, sys } from './theme'
 
 const LIMIT = 20
 let installed = false
@@ -58,7 +59,7 @@ export async function shareCrashReport() {
 
 /** Settings view: the switch lives in Settings; this shows the log. */
 export function CrashLogView() {
-  const log = useStore((s) => s.crashLog || [])
+  const log = useSlice('crashLog') || []
   const on = useStore((s) => !!s.crashReports)
   return (
     <View style={st.wrap}>
@@ -68,20 +69,20 @@ export function CrashLogView() {
           : 'Crash reports are off. Turn them on to keep a log of errors on this phone (nothing is sent anywhere).'}
       </Text>
       {!log.length ? (
-        <Text style={st.empty}>NO ERRORS LOGGED</Text>
+        <Text style={st.empty}>No errors logged</Text>
       ) : (
         <ScrollView style={st.list} nestedScrollEnabled>
           {[...log].reverse().map((e, i) => (
             <View key={`${e.at}-${i}`} style={st.item}>
-              <Text style={st.when}>{new Date(e.at).toLocaleString()} · v{e.version}{e.fatal ? ' · CRASH' : ''}</Text>
+              <Text style={st.when}>{new Date(e.at).toLocaleString()} · v{e.version}{e.fatal ? ' · Crash' : ''}</Text>
               <Text style={st.msg} numberOfLines={3}>{e.message}</Text>
             </View>
           ))}
         </ScrollView>
       )}
       <View style={st.row}>
-        <PButton small icon="share" label="SHARE REPORT" disabled={!log.length} onPress={() => shareCrashReport().catch(() => {})} />
-        <PButton small icon="close" label="CLEAR" disabled={!log.length} onPress={clearCrashLog} />
+        <PButton small icon="share" label="Share report" disabled={!log.length} onPress={() => shareCrashReport().catch(() => {})} />
+        <PButton small icon="trash" label="Clear" disabled={!log.length} onPress={clearCrashLog} />
       </View>
     </View>
   )
@@ -89,11 +90,11 @@ export function CrashLogView() {
 
 const st = StyleSheet.create({
   wrap: { gap: 10 },
-  note: { color: C.muted, fontSize: 13, lineHeight: 19 },
+  note: { ...sys(14, 20), color: C.muted },
   empty: { ...px(8), color: C.muted, paddingVertical: 10 },
   list: { maxHeight: 260 },
   item: { borderLeftWidth: 3, borderLeftColor: C.pink, paddingLeft: 8, paddingVertical: 4, marginBottom: 8 },
-  when: { color: C.muted, fontSize: 11 },
-  msg: { color: C.ink, fontSize: 13, marginTop: 2 },
+  when: { ...sys(12, 16), color: C.muted },
+  msg: { ...sys(14, 19), color: C.ink, marginTop: 2 },
   row: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },
 })

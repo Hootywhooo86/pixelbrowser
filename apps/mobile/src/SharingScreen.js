@@ -5,10 +5,11 @@ import { useState } from 'react'
 import { View, Text, Pressable, Alert, Share, StyleSheet } from 'react-native'
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import { useStore } from './store'
+import { useSlice } from './select'
 import { loginIndex } from './passwords'
 import { SHARE_TYPES, createShare, joinShare, leaveShare, shareInvite, syncOneShare, sharedTabs, setShareItems } from './sharing'
-import { PButton, PText, Field, PCard } from './ui'
-import ScreenFrame, { Note, Label, f } from './ScreenFrame'
+import { PButton, Field, PCard } from './ui'
+import ScreenFrame, { Note, Label, Chip, f } from './ScreenFrame'
 import { C } from './theme'
 
 const inviteText = (label, qr) =>
@@ -16,9 +17,9 @@ const inviteText = (label, qr) =>
 
 /** Props: visible, onClose, onOpen(url). */
 export default function SharingScreen({ visible, onClose, onOpen }) {
-  const shares = useStore((s) => s.shares) || []
-  useStore((s) => s.shareRecords)
-  const spaces = useStore((s) => s.spaces) || []
+  const shares = useSlice('shares') || []
+  useSlice('shareRecords')
+  const spaces = useSlice('spaces') || []
   const syncOn = useStore((s) => !!(s.sync?.enabled && s.sync?.server))
   const [mode, setMode] = useState(null) // 'new' | 'join' | 'scan'
   const [kind, setKind] = useState('bookmarks')
@@ -64,34 +65,34 @@ export default function SharingScreen({ visible, onClose, onOpen }) {
 
   if (mode === 'scan') {
     return (
-      <ScreenFrame visible={visible} onClose={() => setMode('join')} title="SCAN SHARE CODE" icon="share">
+      <ScreenFrame visible={visible} onClose={() => setMode('join')} title="Scan share code" icon="share">
         {!perm?.granted ? (
-          <PButton hot label="ALLOW CAMERA" onPress={requestPerm} />
+          <PButton hot label="Allow camera" onPress={requestPerm} />
         ) : (
-          <View style={{ height: 360, borderWidth: 3, borderColor: C.edge }}>
+          <View style={{ height: 360, borderWidth: 4, borderColor: C.outline }}>
             <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={busy ? undefined : ({ data }) => join(data)} />
           </View>
         )}
-        <PButton label="BACK" onPress={() => setMode('join')} />
+        <PButton label="Back" onPress={() => setMode('join')} />
       </ScreenFrame>
     )
   }
 
   return (
-    <ScreenFrame visible={visible} onClose={onClose} title="FAMILY SHARING" icon="share">
+    <ScreenFrame visible={visible} onClose={onClose} title="Family sharing" icon="share">
       <Note>Share bookmarks, passwords or a Space's tabs with family. Each share is end-to-end encrypted with its own code, separate from your own sync, so family members only see what's in the share.</Note>
       {!syncOn && <Note style={{ color: C.orange }}>Set up Sync first (Settings → Sync). Shares travel through the same sync server, still encrypted.</Note>}
       <View style={f.actions}>
-        <PButton hot={mode === 'new'} icon="plus" label="NEW SHARE" disabled={!syncOn} onPress={() => setMode(mode === 'new' ? null : 'new')} />
-        <PButton hot={mode === 'join'} label="JOIN A SHARE" onPress={() => setMode(mode === 'join' ? null : 'join')} />
+        <PButton hot={mode === 'new'} icon="plus" label="New share" disabled={!syncOn} onPress={() => setMode(mode === 'new' ? null : 'new')} />
+        <PButton hot={mode === 'join'} label="Join a share" onPress={() => setMode(mode === 'join' ? null : 'join')} />
       </View>
 
       {mode === 'new' && (
         <PCard>
-          <Label>WHAT TO SHARE</Label>
+          <Label>What to share</Label>
           <View style={[f.actions, { marginTop: 6 }]}>
             {Object.entries(SHARE_TYPES).map(([id, t]) => (
-              <PButton key={id} small hot={kind === id} label={t.label.toUpperCase()} onPress={() => setKind(id)} />
+              <PButton key={id} small hot={kind === id} label={t.label} onPress={() => setKind(id)} />
             ))}
           </View>
           <Note style={{ marginTop: 6 }}>{SHARE_TYPES[kind].note}</Note>
@@ -99,7 +100,7 @@ export default function SharingScreen({ visible, onClose, onOpen }) {
           {kind === 'space' && (
             <View style={[f.actions, { marginTop: 6 }]}>
               {spaces.map((s) => (
-                <PButton key={s.id} small hot={space === s.id} label={s.name.toUpperCase()} onPress={() => setSpace(s.id)} />
+                <Chip key={s.id} on={space === s.id} label={s.name} onPress={() => setSpace(s.id)} />
               ))}
             </View>
           )}
@@ -109,39 +110,36 @@ export default function SharingScreen({ visible, onClose, onOpen }) {
               {logins.slice(0, 60).map((l) => {
                 const on = picked.includes(l.id)
                 return (
-                  <Pressable key={l.id} onPress={() => setPicked((p) => (on ? p.filter((x) => x !== l.id) : [...p, l.id]))} style={[f.row, on && { borderColor: C.teal }]} accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
-                    <PText style={{ fontSize: 8, color: on ? C.teal : C.muted }}>{on ? '[X]' : '[ ]'}</PText>
-                    <Text style={[f.rowTitle, { flex: 1 }]} numberOfLines={1}>{l.origin.replace(/^https?:\/\//, '')} · {l.username || 'no username'}</Text>
-                  </Pressable>
+                  <Chip key={l.id} role="checkbox" on={on} icon={on ? 'check' : undefined} label={`${l.origin.replace(/^https?:\/\//, '')} · ${l.username || 'no username'}`} onPress={() => setPicked((p) => (on ? p.filter((x) => x !== l.id) : [...p, l.id]))} />
                 )
               })}
               <Field value={label} onChangeText={setLabel} placeholder="Share name, e.g. Family streaming" accessibilityLabel="Share name" />
             </View>
           )}
-          <PButton style={{ marginTop: 10 }} hot label={busy ? 'STARTING…' : 'START + SEND INVITE'} disabled={busy || (kind === 'passwords' && !picked.length)} onPress={start} />
+          <PButton style={{ marginTop: 10 }} hot label={busy ? 'Starting…' : 'Start + send invite'} disabled={busy || (kind === 'passwords' && !picked.length)} onPress={start} />
         </PCard>
       )}
 
       {mode === 'join' && (
         <PCard>
-          <Label>JOIN</Label>
+          <Label>Join</Label>
           <Note>Paste the invite a family member sent you, or scan its QR code.</Note>
           <Field style={{ marginTop: 6 }} value={joinText} onChangeText={setJoinText} placeholder="bitshare:… or the 24 words" multiline accessibilityLabel="Share code" />
           {!/bitshare:/.test(joinText) && joinText.trim().split(/\s+/).length >= 12 && (
             <View style={[f.actions, { marginTop: 6 }]}>
               {Object.entries(SHARE_TYPES).map(([id, t]) => (
-                <PButton key={id} small hot={joinKind === id} label={t.label.toUpperCase()} onPress={() => setJoinKind(id)} />
+                <PButton key={id} small hot={joinKind === id} label={t.label} onPress={() => setJoinKind(id)} />
               ))}
             </View>
           )}
           <View style={[f.actions, { marginTop: 8 }]}>
-            <PButton hot label={busy ? 'JOINING…' : 'JOIN'} disabled={busy || !joinText.trim()} onPress={() => join(joinText.replace(/^[\s\S]*?(bitshare:\S+)[\s\S]*$/, '$1'))} />
-            <PButton small label="SCAN QR" onPress={() => setMode('scan')} />
+            <PButton hot label={busy ? 'Joining…' : 'Join'} disabled={busy || !joinText.trim()} onPress={() => join(joinText.replace(/^[\s\S]*?(bitshare:\S+)[\s\S]*$/, '$1'))} />
+            <PButton small label="Scan QR" onPress={() => setMode('scan')} />
           </View>
         </PCard>
       )}
 
-      <Label>YOUR SHARES ({shares.length})</Label>
+      <Label>Your shares ({shares.length})</Label>
       {!shares.length && <Note>No shares yet.</Note>}
       {shares.map((s) => (
         <PCard key={s.id}>
@@ -156,10 +154,10 @@ export default function SharingScreen({ visible, onClose, onOpen }) {
               </Pressable>
             ))}
           <View style={[f.actions, { marginTop: 8 }]}>
-            <PButton small icon="reload" label="SYNC" disabled={busy} onPress={() => run(() => syncOneShare(s.id))} />
-            <PButton small icon="share" label="INVITE" onPress={() => run(async () => Share.share({ message: inviteText(s.label, (await shareInvite(s.id)).qr) }))} />
-            {s.kind === 'space' && !s.space && spaces.length > 0 && <PButton small label="SHARE MY TABS TOO" onPress={() => setShareItems(s.id, { space: spaces[0].id })} />}
-            <PButton small label="LEAVE" onPress={() => Alert.alert('Leave this share?', 'It stops syncing on this phone. Others keep what was shared.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Leave', style: 'destructive', onPress: () => leaveShare(s.id) }])} />
+            <PButton small icon="reload" label="Sync" disabled={busy} onPress={() => run(() => syncOneShare(s.id))} />
+            <PButton small icon="share" label="Invite" onPress={() => run(async () => Share.share({ message: inviteText(s.label, (await shareInvite(s.id)).qr) }))} />
+            {s.kind === 'space' && !s.space && spaces.length > 0 && <PButton small label="Share my tabs too" onPress={() => setShareItems(s.id, { space: spaces[0].id })} />}
+            <PButton small label="Leave" onPress={() => Alert.alert('Leave this share?', 'It stops syncing on this phone. Others keep what was shared.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Leave', style: 'destructive', onPress: () => leaveShare(s.id) }])} />
           </View>
         </PCard>
       ))}

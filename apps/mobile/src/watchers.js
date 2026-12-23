@@ -14,7 +14,8 @@ import * as Crypto from 'expo-crypto'
 import * as Notifications from 'expo-notifications'
 import * as TaskManager from 'expo-task-manager'
 import * as BackgroundTask from 'expo-background-task'
-import { getState, putRecord, liveRecords, useStore } from './store'
+import { getState, putRecord, liveRecords } from './store'
+import { useRecords } from './select'
 import { extractPrice, pageText, diffText, textHash } from './web-tools-core'
 import { askAIText } from './history-search'
 
@@ -41,7 +42,7 @@ export function listWatchers() {
 
 /** React hook: watchers, re-rendering when they change. */
 export function useWatchers() {
-  useStore((s) => s.records.watchers)
+  useRecords('watchers')
   return listWatchers()
 }
 

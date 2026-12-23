@@ -90,8 +90,9 @@ export function resetSite(urlOrHost) {
 /** React hook: the settings for a site, re-rendering when they change. */
 export function useSite(urlOrHost) {
   const key = hostKey(urlOrHost)
-  const raw = useStore((s) => (key && s.siteSettings?.[key]) || null)
-  return { ...DEFAULTS, ...(raw || {}) }
+  // Compared as text: the store changes site settings in place.
+  const raw = useStore((s) => (key && s.siteSettings?.[key] ? JSON.stringify(s.siteSettings[key]) : ''))
+  return { ...DEFAULTS, ...(raw ? JSON.parse(raw) : {}) }
 }
 
 /** Take site settings from another device after sync (call from applyRemoteSettings). */

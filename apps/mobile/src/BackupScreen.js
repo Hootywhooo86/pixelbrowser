@@ -7,9 +7,8 @@ import { passwordStrength } from '@pixelbrowser/tools-core'
 import { createBackupFile, shareBackupFile, saveBackupToFolder, discardBackupFile, pickBackupFile, openBackup, restoreBackup, backupSummary, noteBackupMade } from './backup'
 import { unlock } from './passwords'
 import { useStore } from './store'
-import { PButton, PText, PCard, PHeader, PProgress, Field } from './ui'
-import PixelIcon from './PixelIcon'
-import { C, px } from './theme'
+import { PButton, PText, PCard, PProgress, Field, ScreenHead } from './ui'
+import { C, sys } from './theme'
 
 const LINES = [
   ['tabs', 'tabs'], ['bookmarks', 'bookmarks'], ['logins', 'passwords'], ['totp', '2FA codes'], ['notes', 'notes'],
@@ -110,11 +109,7 @@ export default function BackupScreen({ visible, onClose }) {
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={close} statusBarTranslucent navigationBarTranslucent>
       <View style={[st.wrap, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        <View style={st.head}>
-          <PixelIcon name="lock" size={16} color={C.teal} />
-          <PText style={st.title}>BACKUP</PText>
-          <PButton small label="DONE" onPress={close} disabled={!!busy} />
-        </View>
+        <ScreenHead title="Backup" onBack={close} />
         <ScrollView contentContainerStyle={st.body} keyboardShouldPersistTaps="handled">
           <Text style={st.lead}>
             One file with your tabs, bookmarks, passwords, 2FA codes, notes, reading list, packages and settings, locked with a passphrase only you know. Keep it on Google Drive or your computer, and restore it on a new phone.
@@ -123,14 +118,14 @@ export default function BackupScreen({ visible, onClose }) {
 
           {!mode && (
             <View style={st.row}>
-              <PButton hot icon="lock" label="BACK UP NOW" onPress={() => setMode('backup')} />
-              <PButton icon="download" label="RESTORE" onPress={() => setMode('restore')} />
+              <PButton hot icon="backup" label="Back up now" onPress={() => setMode('backup')} />
+              <PButton icon="import" label="Restore" onPress={() => setMode('restore')} />
             </View>
           )}
 
           {mode === 'backup' && !file && (
-            <PCard style={st.card}>
-              <PHeader>CHOOSE A PASSPHRASE</PHeader>
+            <PCard>
+              <PText>Choose a passphrase</PText>
               <Text style={st.muted}>You'll need it to restore. Nobody, including us, can open the backup without it, so write it down somewhere safe.</Text>
               <Field value={pass} onChangeText={setPass} placeholder="Passphrase (a few random words works well)" secureTextEntry autoCapitalize="none" accessibilityLabel="Passphrase" />
               <PProgress value={(strength.score + 1) / 5} segments={10} color={strength.score >= 3 ? C.teal : strength.score >= 2 ? C.orange : C.pink} />
@@ -138,62 +133,62 @@ export default function BackupScreen({ visible, onClose }) {
               <Field value={pass2} onChangeText={setPass2} placeholder="Type it again" secureTextEntry autoCapitalize="none" accessibilityLabel="Repeat passphrase" />
               {!!pass2 && pass !== pass2 && <Text style={st.warn}>The two don't match.</Text>}
               <View style={st.row}>
-                <PButton hot label={busy || 'MAKE BACKUP'} onPress={make} disabled={!canMake || !!busy} />
-                <PButton label="CANCEL" onPress={reset} disabled={!!busy} />
+                <PButton hot label={busy || 'Make backup'} onPress={make} disabled={!canMake || !!busy} />
+                <PButton label="Cancel" onPress={reset} disabled={!!busy} />
               </View>
             </PCard>
           )}
 
           {file && (
-            <PCard style={st.card} color={C.teal}>
-              <PHeader color={C.teal}>BACKUP READY</PHeader>
+            <PCard color={C.teal}>
+              <PText style={{ color: C.teal }}>Backup ready</PText>
               <Text style={st.text}>{describe(file.summary)}</Text>
               <Text style={st.muted} numberOfLines={1}>{file.name}</Text>
               <View style={st.row}>
-                <PButton hot icon="share" label="SAVE TO DRIVE…" onPress={() => save('share')} />
-                {Platform.OS === 'android' && <PButton icon="download" label="SAVE TO FOLDER" onPress={() => save('folder')} />}
+                <PButton hot icon="share" label="Save to drive…" onPress={() => save('share')} />
+                {Platform.OS === 'android' && <PButton icon="folder" label="Save to folder" onPress={() => save('folder')} />}
               </View>
-              <PButton small label="FINISHED" onPress={reset} style={{ alignSelf: 'flex-start' }} />
+              <PButton small label="Finished" onPress={reset} style={{ alignSelf: 'flex-start' }} />
             </PCard>
           )}
 
           {mode === 'restore' && !text && !restored && (
-            <PCard style={st.card}>
-              <PHeader>RESTORE</PHeader>
+            <PCard>
+              <PText>Restore</PText>
               <Text style={st.muted}>Pick a .bitbackup file. What's in it is added to this phone. Nothing here is deleted or replaced.</Text>
               <View style={st.row}>
-                <PButton hot icon="download" label="PICK BACKUP FILE" onPress={pick} />
-                <PButton label="CANCEL" onPress={reset} />
+                <PButton hot icon="folder" label="Pick backup file" onPress={pick} />
+                <PButton label="Cancel" onPress={reset} />
               </View>
             </PCard>
           )}
 
           {text && !opened && (
-            <PCard style={st.card}>
-              <PHeader>ENTER THE PASSPHRASE</PHeader>
+            <PCard>
+              <PText>Enter the passphrase</PText>
               <Field value={pass} onChangeText={setPass} placeholder="Backup passphrase" secureTextEntry autoCapitalize="none" accessibilityLabel="Backup passphrase" onSubmitEditing={unlockFile} />
               <View style={st.row}>
-                <PButton hot label={busy || 'UNLOCK'} onPress={unlockFile} disabled={pass.length < 8 || !!busy} />
-                <PButton label="CANCEL" onPress={reset} disabled={!!busy} />
+                <PButton hot label={busy || 'Unlock'} onPress={unlockFile} disabled={pass.length < 8 || !!busy} />
+                <PButton label="Cancel" onPress={reset} disabled={!!busy} />
               </View>
             </PCard>
           )}
 
           {opened && (
-            <PCard style={st.card}>
-              <PHeader color={C.orange}>IN THIS BACKUP</PHeader>
+            <PCard>
+              <PText style={{ color: C.orangeText }}>In this backup</PText>
               <Text style={st.text}>{describe(backupSummary(opened))}</Text>
               <Text style={st.muted}>Made {opened.createdAt ? new Date(opened.createdAt).toLocaleString() : ''}{opened.version ? ` with Bit Browser ${opened.version}` : ''}.</Text>
               <View style={st.row}>
-                <PButton hot label={busy || 'RESTORE'} onPress={restore} disabled={!!busy} />
-                <PButton label="CANCEL" onPress={reset} disabled={!!busy} />
+                <PButton hot label={busy || 'Restore'} onPress={restore} disabled={!!busy} />
+                <PButton label="Cancel" onPress={reset} disabled={!!busy} />
               </View>
             </PCard>
           )}
 
           {restored && (
-            <PCard style={st.card} color={C.teal}>
-              <PHeader color={C.teal}>RESTORED</PHeader>
+            <PCard color={C.teal}>
+              <PText style={{ color: C.teal }}>Restored</PText>
               <Text style={st.text}>
                 Added{' '}
                 {[
@@ -212,7 +207,7 @@ export default function BackupScreen({ visible, onClose }) {
                 .
               </Text>
               {!!restored.tabs && <Text style={st.muted}>Restored tabs open the next time you start Bit Browser.</Text>}
-              <PButton small label="FINISHED" onPress={reset} style={{ alignSelf: 'flex-start' }} />
+              <PButton small label="Finished" onPress={reset} style={{ alignSelf: 'flex-start' }} />
             </PCard>
           )}
         </ScrollView>
@@ -223,13 +218,10 @@ export default function BackupScreen({ visible, onClose }) {
 
 const st = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: C.bg },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: C.panel, borderBottomWidth: 3, borderBottomColor: C.edge },
-  title: { flex: 1, ...px(10) },
-  body: { padding: 16, paddingBottom: 40, gap: 12 },
-  lead: { color: C.ink, fontSize: 15, lineHeight: 22 },
-  card: { gap: 8 },
-  text: { color: C.ink, fontSize: 15, lineHeight: 21 },
-  muted: { color: C.muted, fontSize: 13, lineHeight: 19 },
-  warn: { color: C.pink, fontSize: 13, lineHeight: 19 },
+  body: { paddingHorizontal: 12, paddingTop: 4, paddingBottom: 48, gap: 12, width: '100%', maxWidth: 720, alignSelf: 'center' },
+  lead: { ...sys(15, 22), color: C.ink },
+  text: { ...sys(16, 22), color: C.ink },
+  muted: { ...sys(14, 20), color: C.muted },
+  warn: { ...sys(14, 20), color: C.pink },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 4 },
 })

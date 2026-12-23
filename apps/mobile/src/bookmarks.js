@@ -2,7 +2,8 @@
 // data: { url, title, folder, createdAt }
 
 import * as Crypto from 'expo-crypto'
-import { putRecord, liveRecords, useStore } from './store'
+import { putRecord, liveRecords } from './store'
+import { useRecords } from './select'
 
 const DEFAULT_FOLDER = 'Bookmarks'
 
@@ -52,6 +53,6 @@ export function folders() {
 
 /** React hook: bookmarks sorted by folder, then title. */
 export function useBookmarks() {
-  useStore((s) => s.records.bookmarks)
+  useRecords('bookmarks')
   return sortBookmarks(all().map(asItem))
 }

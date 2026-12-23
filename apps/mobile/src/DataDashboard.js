@@ -2,11 +2,12 @@
 // roughly how big it is, whether it syncs (end-to-end encrypted), and a
 // delete button for each kind.
 
-import { View, Text, StyleSheet, Alert, Platform } from 'react-native'
+import { View, Text, StyleSheet, Alert } from 'react-native'
 import { useStore, update, liveRecords } from './store'
+import { useSettings } from './select'
 import { useDownloads, deleteDownload, formatSize } from './downloads'
-import { PButton, PText, PHeader } from './ui'
-import { C, PIXEL_FONT, px } from './theme'
+import { PButton, PBadge, PHeader } from './ui'
+import { C, sys } from './theme'
 
 const sizeOf = (v) => {
   try {
@@ -33,7 +34,8 @@ const confirm = (title, text, onYes) =>
   ])
 
 export default function DataDashboard() {
-  const s = useStore()
+  const s = useSettings()
+  useStore((x) => Object.values(x.records || {}).reduce((n, c) => n + Object.values(c).reduce((m, r) => m + (r.updatedAt || 0), 0), 0))
   const downloads = useDownloads()
   const recSize = (c) => sizeOf(s.records[c])
 
@@ -90,7 +92,7 @@ export default function DataDashboard() {
   return (
     <View>
       <Text style={st.body}>
-        Everything Bit Browser keeps is on this phone. Items marked SYNCED are also on your other devices, encrypted so the sync server can't read them.
+        Everything Bit Browser keeps is on this phone. Items marked Synced are also on your other devices, encrypted so the sync server can't read them.
       </Text>
       <Text style={[st.muted, { marginTop: 6 }]}>About {formatSize(total) || '0 B'} of browsing data, plus downloads.</Text>
       {rows.map((r) => (
@@ -101,17 +103,15 @@ export default function DataDashboard() {
               {r.count} item{r.count === 1 ? '' : 's'}
               {r.sizeText ? ` · ${r.sizeText}` : r.size ? ` · ${formatSize(r.size)}` : ''}
             </Text>
-            {!!r.note && <Text style={st.note}>{r.note}</Text>}
+            {!!r.note && <Text style={st.muted}>{r.note}</Text>}
           </View>
           <View style={{ alignItems: 'flex-end', gap: 6 }}>
-            <View style={[st.tag, { borderColor: r.synced ? C.teal : C.edge }]}>
-              <Text style={[st.tagText, { color: r.synced ? C.teal : C.muted }]}>{r.synced ? 'SYNCED' : 'THIS PHONE'}</Text>
-            </View>
-            {r.onDelete && <PButton small label="DELETE" disabled={!r.count} onPress={r.onDelete} accessibilityLabel={`Delete ${r.label}`} />}
+            <PBadge label={r.synced ? 'Synced' : 'This phone'} color={r.synced ? C.teal : C.muted} />
+            {r.onDelete && <PButton small icon="trash" label="Delete" disabled={!r.count} onPress={r.onDelete} accessibilityLabel={`Delete ${r.label}`} />}
           </View>
         </View>
       ))}
-      <PHeader>NEVER STORED</PHeader>
+      <PHeader>Never stored</PHeader>
       <Text style={st.body}>• Pages you visit in private tabs</Text>
       <Text style={st.body}>• Anything while the AI slider is off is sent to no AI</Text>
       <Text style={st.body}>• Ad and tracker counts never leave this phone</Text>
@@ -119,15 +119,9 @@ export default function DataDashboard() {
   )
 }
 
-const noPad = Platform.OS === 'android' ? { includeFontPadding: false, textAlignVertical: 'center' } : {}
-
 const st = StyleSheet.create({
-  body: { color: C.ink, fontSize: 14, lineHeight: 20 },
-  muted: { color: C.muted, fontSize: 13 },
-  note: { color: C.muted, fontSize: 12, fontStyle: 'italic' },
-  title: { color: C.ink, fontSize: 15 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.edge },
-  tag: { borderWidth: 2, paddingHorizontal: 6, height: 22, justifyContent: 'center' },
-  tagText: { ...px(6) },
-  h: { color: C.teal, marginTop: 22, marginBottom: 8 },
+  body: { ...sys(15, 21), color: C.ink },
+  muted: { ...sys(13, 18), color: C.muted },
+  title: { ...sys(16, 21, '500'), color: C.ink },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, borderBottomWidth: 2, borderBottomColor: C.hover },
 })

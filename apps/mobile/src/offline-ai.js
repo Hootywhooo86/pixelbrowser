@@ -86,22 +86,22 @@ export function OfflineAIForm({ onDone }) {
 
   return (
     <PCard>
-      <Label>AI ON MY COMPUTER (WI-FI)</Label>
+      <Label>AI on my computer (wi-fi)</Label>
       <Note>Private and free: Bitter uses a model running on your own computer. Your phone and computer need to be on the same Wi-Fi.</Note>
       <View style={[f.actions, { marginTop: 6 }]}>
         {Object.entries(LOCAL_AI).map(([id, k]) => (
-          <PButton key={id} small hot={kind === id} label={k.label.toUpperCase()} onPress={() => (setKind(id), setModels([]))} />
+          <PButton key={id} small hot={kind === id} label={k.label} onPress={() => (setKind(id), setModels([]))} />
         ))}
       </View>
       <Note style={{ marginTop: 6 }}>{LOCAL_AI[kind].setup}</Note>
       <Field style={{ marginTop: 6 }} value={address} onChangeText={setAddress} placeholder={`Computer address, e.g. 192.168.1.20:${LOCAL_AI[kind].port}`} keyboardType="url" accessibilityLabel="Computer address" />
       <View style={[f.actions, { marginTop: 8 }]}>
-        <PButton small label={busy ? 'TESTING…' : 'TEST'} disabled={busy || !address.trim()} onPress={test} />
+        <PButton small label={busy ? 'Testing…' : 'Test'} disabled={busy || !address.trim()} onPress={test} />
         {models.length > 0 && (
           <PButton
             small
             hot
-            label="USE IT"
+            label="Use it"
             onPress={async () => {
               await applyLocalAI({ kind, address, model })
               setMsg(`Bitter now uses ${model} on your computer.`)

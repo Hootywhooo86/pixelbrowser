@@ -1,11 +1,12 @@
 // Hide my email: connect SimpleLogin or addy.io, make aliases, copy or fill them.
 
 import { useEffect, useState } from 'react'
-import { View, Text, Pressable, Linking, Alert, Share } from 'react-native'
+import { View, Text, Linking, Alert, Share } from 'react-native'
 import { ALIAS_PROVIDERS, aliasSettings, isConnected, connectAliases, disconnectAliases, listAliases, createAlias } from './aliases'
-import { useStore } from './store'
-import { PButton, PText, Field, PCard } from './ui'
-import ScreenFrame, { Note, Label, f } from './ScreenFrame'
+import { useSlice } from './select'
+import { PButton, Field, PCard } from './ui'
+import ScreenFrame, { Note, Label, ListRow, f } from './ScreenFrame'
+import PixelIcon from './PixelIcon'
 import { C } from './theme'
 
 /**
@@ -14,7 +15,7 @@ import { C } from './theme'
  * Pass modal={false} to embed it in a Settings page.
  */
 export default function AliasesScreen({ visible = true, onClose, onFill, pageHost = '', modal = true }) {
-  useStore((s) => s.aliases)
+  useSlice('aliases')
   const { provider } = aliasSettings()
   const [connected, setConnected] = useState(false)
   const [pick, setPick] = useState('simplelogin')
@@ -54,22 +55,22 @@ export default function AliasesScreen({ visible = true, onClose, onFill, pageHos
     })
 
   return (
-    <ScreenFrame visible={visible} onClose={onClose} title="HIDE MY EMAIL" icon="lock" modal={modal}>
+    <ScreenFrame visible={visible} onClose={onClose} title="Hide my email" icon="lock" modal={modal}>
       <Note>Sign up for sites with a throwaway address that forwards to your real inbox. If a site starts spamming you or leaks your address, turn that one alias off. Bit Browser uses your own SimpleLogin or addy.io account (both have free plans).</Note>
       {!connected ? (
         <PCard>
-          <Label>CONNECT AN ACCOUNT</Label>
+          <Label>Connect an account</Label>
           <View style={f.actions}>
             {Object.entries(ALIAS_PROVIDERS).map(([id, p]) => (
-              <PButton key={id} small hot={pick === id} label={p.label.toUpperCase()} onPress={() => setPick(id)} />
+              <PButton key={id} small hot={pick === id} label={p.label} onPress={() => setPick(id)} />
             ))}
           </View>
           <Note>Get your key: {ALIAS_PROVIDERS[pick].keyHelp}.</Note>
           <Field value={key} onChangeText={setKey} placeholder="API key" secureTextEntry accessibilityLabel="API key" />
           <Field value={base} onChangeText={setBase} placeholder={`Server (optional, default ${ALIAS_PROVIDERS[pick].baseUrl})`} accessibilityLabel="Server address" />
           <View style={f.actions}>
-            <PButton hot label={busy ? 'CHECKING…' : 'CONNECT'} disabled={busy || !key.trim()} onPress={() => run(async () => (await connectAliases(pick, key, base), setKey(''), await refresh()))} />
-            <PButton small label="MAKE AN ACCOUNT" onPress={() => Linking.openURL(ALIAS_PROVIDERS[pick].signup)} />
+            <PButton hot label={busy ? 'Checking…' : 'Connect'} disabled={busy || !key.trim()} onPress={() => run(async () => (await connectAliases(pick, key, base), setKey(''), await refresh()))} />
+            <PButton small label="Make an account" onPress={() => Linking.openURL(ALIAS_PROVIDERS[pick].signup)} />
           </View>
         </PCard>
       ) : (
@@ -77,20 +78,14 @@ export default function AliasesScreen({ visible = true, onClose, onFill, pageHos
           <PCard>
             <Text style={f.rowTitle}>Connected to {ALIAS_PROVIDERS[provider]?.label}</Text>
             <View style={[f.actions, { marginTop: 8 }]}>
-              <PButton hot icon="plus" label={busy ? 'MAKING…' : onFill ? 'NEW ALIAS + FILL' : 'NEW ALIAS'} disabled={busy} onPress={make} />
-              <PButton small label="DISCONNECT" onPress={() => Alert.alert('Disconnect?', 'Your aliases keep working; Bit Browser just stops making new ones.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Disconnect', style: 'destructive', onPress: () => disconnectAliases().then(refresh) }])} />
+              <PButton hot icon="plus" label={busy ? 'Making…' : onFill ? 'New alias + fill' : 'New alias'} disabled={busy} onPress={make} />
+              <PButton small label="Disconnect" onPress={() => Alert.alert('Disconnect?', 'Your aliases keep working; Bit Browser just stops making new ones.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Disconnect', style: 'destructive', onPress: () => disconnectAliases().then(refresh) }])} />
             </View>
           </PCard>
-          <Label>YOUR ALIASES</Label>
+          <Label>Your aliases</Label>
           {!list.length && <Note>No aliases yet.</Note>}
           {list.slice(0, 50).map((a) => (
-            <Pressable key={a.id} onPress={() => (onFill ? onFill(a.email) : Share.share({ message: a.email }))} style={f.row} accessibilityRole="button" accessibilityLabel={onFill ? `Fill ${a.email}` : `Share ${a.email}`}>
-              <View style={{ flex: 1 }}>
-                <Text style={f.rowTitle} numberOfLines={1}>{a.email}</Text>
-                {!!a.note && <Text style={f.rowSub} numberOfLines={1}>{a.note}</Text>}
-              </View>
-              <PText style={{ fontSize: 7, color: a.active ? C.teal : C.muted }}>{onFill ? 'FILL' : a.active ? 'ON' : 'OFF'}</PText>
-            </Pressable>
+            <ListRow key={a.id} picture={<PixelIcon name="alias" size={32} />} title={a.email} sub={[a.active ? '' : 'Off', a.note].filter(Boolean).join(' · ')} dim={!a.active} onPress={() => (onFill ? onFill(a.email) : Share.share({ message: a.email }))} label={onFill ? `Fill ${a.email}` : `Share ${a.email}`} actions={[{ icon: onFill ? 'check' : 'share', label: onFill ? `Fill ${a.email}` : `Share ${a.email}`, onPress: () => (onFill ? onFill(a.email) : Share.share({ message: a.email })) }]} />
           ))}
         </>
       )}

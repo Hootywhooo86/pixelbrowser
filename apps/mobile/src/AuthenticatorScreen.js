@@ -8,9 +8,10 @@ import { CameraView, useCameraPermissions } from 'expo-camera'
 import * as Clipboard from 'expo-clipboard'
 import { unlock } from './passwords'
 import { listTotp, addTotp, updateTotp, deleteTotp, codeFor, secondsLeft, useNow, useTotpIndex } from './totp'
-import { PButton, PText, PCard, PHeader, PProgress, Field } from './ui'
-import PixelIcon from './PixelIcon'
-import { C, px } from './theme'
+import { PButton, PText, PCard, PProgress, Field, IconButton, ScreenHead } from './ui'
+import PixelFrame from './pixel/PixelFrame'
+import { Dialog } from './ScreenFrame'
+import { C, px, sys } from './theme'
 
 const toast = (t) => (Platform.OS === 'android' ? ToastAndroid.show(t, ToastAndroid.SHORT) : Alert.alert(t))
 const spaced = (code) => (code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code.length === 8 ? `${code.slice(0, 4)} ${code.slice(4)}` : code)
@@ -55,12 +56,7 @@ export default function AuthenticatorScreen({ visible, onClose }) {
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={() => (adding ? setAdding(null) : onClose())} statusBarTranslucent navigationBarTranslucent>
       <View style={[st.wrap, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        <View style={st.head}>
-          <PixelIcon name="lock" size={16} color={C.teal} />
-          <PText style={st.title}>2FA CODES</PText>
-          {open && !adding && <PButton small hot icon="plus" label="ADD" onPress={() => setAdding('menu')} />}
-          <PButton small label="DONE" onPress={onClose} />
-        </View>
+        <ScreenHead title="2FA codes" onBack={() => (adding ? setAdding(null) : onClose())} right={open && !adding ? <PButton small hot icon="plus" label="Add" onPress={() => setAdding('menu')} style={{ marginRight: 8 }} /> : null} />
 
         {adding === 'scan' ? (
           <Scanner onCode={added} onCancel={() => setAdding(null)} insets={insets} />
@@ -73,19 +69,19 @@ export default function AuthenticatorScreen({ visible, onClose }) {
             ListHeaderComponent={
               <>
                 {adding === 'menu' && (
-                  <PCard style={st.card}>
-                    <PHeader>ADD A 2FA CODE</PHeader>
+                  <PCard style={{ marginBottom: 8 }}>
+                    <PText>Add a 2FA code</PText>
                     <Text style={st.muted}>On the site, turn on two-factor sign-in and choose "authenticator app". It shows a QR code and a secret key.</Text>
                     <View style={st.row}>
-                      <PButton hot label="SCAN QR CODE" onPress={() => setAdding('scan')} />
-                      <PButton label="TYPE THE KEY" onPress={() => setAdding('manual')} />
-                      <PButton label="CANCEL" onPress={() => setAdding(null)} />
+                      <PButton hot label="Scan QR code" onPress={() => setAdding('scan')} />
+                      <PButton label="Type the key" onPress={() => setAdding('manual')} />
+                      <PButton label="Cancel" onPress={() => setAdding(null)} />
                     </View>
                   </PCard>
                 )}
                 {adding === 'manual' && <ManualForm onSave={added} onCancel={() => setAdding(null)} />}
                 {open && !entries.length && !adding && (
-                  <Text style={st.empty}>No 2FA codes yet. Tap ADD to scan a site's QR code. Codes stay encrypted on this phone, and sync only if "Sync passwords" is on.</Text>
+                  <Text style={st.empty}>No 2FA codes yet. Tap Add to scan a site's QR code. Codes stay encrypted on this phone, and sync only if "Sync passwords" is on.</Text>
                 )}
               </>
             }
@@ -132,17 +128,15 @@ function CodeRow({ entry, onEdit }) {
     toast('Code copied')
   }
   return (
-    <Pressable onPress={copy} onLongPress={onEdit} style={({ pressed }) => [st.item, pressed && { backgroundColor: C.edge }]} accessibilityRole="button" accessibilityLabel={`${entry.issuer || 'Code'} ${entry.account}, ${code.split('').join(' ')}, ${left} seconds left`} accessibilityHint="Tap to copy, long-press to edit">
-      <View style={{ flex: 1, gap: 4 }}>
+    <PixelFrame variant="panel" style={st.item}>
+      <Pressable onPress={copy} onLongPress={onEdit} style={({ pressed }) => [st.itemMain, pressed && { backgroundColor: C.hover }]} accessibilityRole="button" accessibilityLabel={`${entry.issuer || 'Code'} ${entry.account}, ${code.split('').join(' ')}, ${left} seconds left`} accessibilityHint="Tap to copy, long-press to edit">
         <Text style={st.issuer} numberOfLines={1}>{entry.issuer || 'Unnamed'}</Text>
         {!!entry.account && <Text style={st.muted} numberOfLines={1}>{entry.account}</Text>}
         <Text style={[st.code, left <= 5 && { color: C.pink }]}>{spaced(code)}</Text>
-        <PProgress value={left / entry.period} segments={10} color={left <= 5 ? C.pink : C.teal} />
-      </View>
-      <Pressable onPress={onEdit} hitSlop={10} accessibilityLabel={`Edit ${entry.issuer}`} style={st.more}>
-        <PixelIcon name="menu" size={12} color={C.muted} />
+        <PProgress value={left / entry.period} segments={15} color={left <= 5 ? C.pink : C.teal} />
       </Pressable>
-    </Pressable>
+      <IconButton icon="edit" label={`Edit ${entry.issuer}`} onPress={onEdit} />
+    </PixelFrame>
   )
 }
 
@@ -168,8 +162,8 @@ function Scanner({ onCode, onCancel, insets }) {
       ) : (
         <Text style={[st.empty, { color: C.ink }]}>Bit Browser needs the camera to scan the QR code. You can also type the key instead.</Text>
       )}
-      <PText style={[st.scanLabel, { top: 16 }]}>SCAN THE SITE'S 2FA QR CODE</PText>
-      <PButton label="CANCEL" onPress={onCancel} style={{ position: 'absolute', bottom: insets.bottom + 24, alignSelf: 'center' }} />
+      <PText style={[st.scanLabel, { top: 16 }]}>Scan the site's 2FA QR code</PText>
+      <PButton label="Cancel" onPress={onCancel} style={{ position: 'absolute', bottom: insets.bottom + 24, alignSelf: 'center' }} />
     </View>
   )
 }
@@ -179,14 +173,14 @@ function ManualForm({ onSave, onCancel }) {
   const [account, setAccount] = useState('')
   const [secret, setSecret] = useState('')
   return (
-    <PCard style={st.card}>
-      <PHeader>TYPE THE SECRET KEY</PHeader>
+    <PCard style={{ marginBottom: 8 }}>
+      <PText>Type the secret key</PText>
       <Field value={issuer} onChangeText={setIssuer} placeholder="Site or app (e.g. Shippo)" accessibilityLabel="Site or app name" />
       <Field value={account} onChangeText={setAccount} placeholder="Your account (optional)" autoCapitalize="none" accessibilityLabel="Account" />
       <Field value={secret} onChangeText={setSecret} placeholder="Secret key (letters A–Z and 2–7)" autoCapitalize="characters" autoCorrect={false} accessibilityLabel="Secret key" />
       <View style={st.row}>
-        <PButton hot label="SAVE" disabled={secret.replace(/\s/g, '').length < 8} onPress={() => onSave({ issuer, account, secret })} />
-        <PButton label="CANCEL" onPress={onCancel} />
+        <PButton hot label="Save" disabled={secret.replace(/\s/g, '').length < 8} onPress={() => onSave({ issuer, account, secret })} />
+        <PButton label="Cancel" onPress={onCancel} />
       </View>
     </PCard>
   )
@@ -197,38 +191,29 @@ function EditSheet({ entry, onClose, onSave, onDelete }) {
   const [account, setAccount] = useState(entry.account)
   const [site, setSite] = useState(entry.site || '')
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <Pressable style={st.scrim} onPress={onClose}>
-        <Pressable style={st.sheet} onPress={() => {}}>
-          <PHeader>EDIT</PHeader>
-          <Field value={issuer} onChangeText={setIssuer} placeholder="Site or app" accessibilityLabel="Site or app name" />
-          <Field value={account} onChangeText={setAccount} placeholder="Account" autoCapitalize="none" accessibilityLabel="Account" />
-          <Field value={site} onChangeText={setSite} placeholder="Sign-in page (so Bit Browser can offer the code)" autoCapitalize="none" keyboardType="url" accessibilityLabel="Sign-in page address" />
-          <View style={st.row}>
-            <PButton hot label="SAVE" onPress={() => onSave({ issuer, account, site })} />
-            <PButton label="DELETE" onPress={onDelete} />
-            <PButton label="CANCEL" onPress={onClose} />
-          </View>
-        </Pressable>
-      </Pressable>
-    </Modal>
+    <Dialog visible onClose={onClose} title="Edit 2FA code">
+      <Field value={issuer} onChangeText={setIssuer} placeholder="Site or app" accessibilityLabel="Site or app name" />
+      <Field value={account} onChangeText={setAccount} placeholder="Account" autoCapitalize="none" accessibilityLabel="Account" />
+      <Field value={site} onChangeText={setSite} placeholder="Sign-in page address" autoCapitalize="none" keyboardType="url" accessibilityLabel="Sign-in page address" />
+      <Text style={st.muted}>With the sign-in page set, Bit Browser can offer the code there.</Text>
+      <View style={st.row}>
+        <PButton hot label="Save" onPress={() => onSave({ issuer, account, site })} />
+        <PButton label="Cancel" onPress={onClose} />
+        <PButton tone="danger" label="Delete" onPress={onDelete} />
+      </View>
+    </Dialog>
   )
 }
 
 const st = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: C.bg },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: C.panel, borderBottomWidth: 3, borderBottomColor: C.edge },
-  title: { flex: 1, ...px(10) },
-  body: { padding: 14, paddingBottom: 40, gap: 8 },
-  card: { gap: 8, marginBottom: 10 },
+  body: { paddingHorizontal: 12, paddingTop: 4, paddingBottom: 48, gap: 8, width: '100%', maxWidth: 720, alignSelf: 'center' },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderWidth: 3, borderColor: C.edge, borderRightColor: '#05050f', borderBottomColor: '#05050f', backgroundColor: C.panel },
-  issuer: { color: C.ink, fontSize: 15, fontWeight: '700', lineHeight: 20, includeFontPadding: false },
-  code: { ...px(18), color: C.teal, letterSpacing: 2, marginVertical: 2 },
-  muted: { color: C.muted, fontSize: 13, lineHeight: 18, includeFontPadding: false },
-  more: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
-  empty: { color: C.muted, textAlign: 'center', paddingVertical: 40, paddingHorizontal: 16, lineHeight: 20 },
+  item: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingTop: 6, paddingBottom: 8 },
+  itemMain: { flex: 1, gap: 4, paddingHorizontal: 10, paddingVertical: 6 },
+  issuer: { ...sys(16, 21, '600'), color: C.ink },
+  code: { ...px(32), color: C.tealText, letterSpacing: 2 },
+  muted: { ...sys(14, 19), color: C.muted },
+  empty: { ...sys(15, 22), color: C.muted, textAlign: 'center', paddingVertical: 48, paddingHorizontal: 24 },
   scanLabel: { position: 'absolute', alignSelf: 'center', color: C.ink, backgroundColor: C.bg, padding: 8 },
-  scrim: { flex: 1, backgroundColor: 'rgba(5,5,15,0.7)', justifyContent: 'center', padding: 16 },
-  sheet: { backgroundColor: C.panel, borderWidth: 3, borderColor: C.edge, padding: 16, gap: 8 },
 })

@@ -1,25 +1,18 @@
 // Notes: clips and notes, grouped by Space, with search, edit, share and delete.
 
 import { useMemo, useState } from 'react'
-import { Modal, View, Text, Pressable, FlatList, StyleSheet, Alert, Share, ScrollView } from 'react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { View, Text, Pressable, FlatList, StyleSheet, Alert, Share, ScrollView } from 'react-native'
 import { useNotes, addNote, updateNote, removeNote } from './notes'
 import { useStore } from './store'
-import { PButton, PText, Field } from './ui'
-import PixelIcon from './PixelIcon'
-import { C, px } from './theme'
-
-const hostOf = (url) => {
-  try {
-    return new URL(url).host
-  } catch {
-    return ''
-  }
-}
+import { useSlice } from './select'
+import { PButton, Field, IconButton } from './ui'
+import { FullPage, Dialog, Chip, SearchField, Empty, f } from './ScreenFrame'
+import PixelFrame from './pixel/PixelFrame'
+import { hostOf } from './pixel/SiteIcon'
+import { C } from './theme'
 
 export default function NotesScreen({ visible, onClose, onOpen }) {
-  const insets = useSafeAreaInsets()
-  const spaces = useStore((s) => s.spaces || [])
+  const spaces = useSlice('spaces') || []
   const activeSpace = useStore((s) => s.activeSpace || 'personal')
   const [space, setSpace] = useState(null) // null = all spaces
   const notes = useNotes(space)
@@ -40,91 +33,50 @@ export default function NotesScreen({ visible, onClose, onOpen }) {
   }
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <View style={[st.wrap, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        <View style={st.head}>
-          <PixelIcon name="star" size={16} color={C.orange} />
-          <PText style={st.title}>NOTES</PText>
-          <PButton small icon="plus" label="NEW" onPress={() => setEditing({ text: '' })} />
-          <PButton small label="DONE" onPress={onClose} />
-        </View>
-        <ScrollView horizontal style={st.chips} contentContainerStyle={st.chipRow} showsHorizontalScrollIndicator={false}>
+    <FullPage visible={visible} onClose={onClose} title="Notes" right={<PButton small hot icon="plus" label="New" onPress={() => setEditing({ text: '' })} style={{ marginRight: 8 }} />}>
+      <SearchField style={f.pageSearch} value={query} onChangeText={setQuery} placeholder="Search notes" />
+      {spaces.length > 1 && (
+        <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 8, gap: 8 }} showsHorizontalScrollIndicator={false}>
           {[{ id: null, name: 'All' }, ...spaces].map((sp) => (
-            <Pressable key={sp.id || 'all'} onPress={() => setSpace(sp.id)} style={[st.chip, space === sp.id && st.chipOn]} accessibilityRole="button" accessibilityState={{ selected: space === sp.id }}>
-              <Text style={[st.chipText, space === sp.id && { color: C.bg }]} numberOfLines={1}>{sp.name.toUpperCase()}</Text>
-            </Pressable>
+            <Chip key={sp.id || 'all'} label={sp.name} on={space === sp.id} onPress={() => setSpace(sp.id)} />
           ))}
         </ScrollView>
-        <Field style={st.search} value={query} onChangeText={setQuery} placeholder="Search notes" accessibilityLabel="Search notes" />
-        <FlatList
-          data={shown}
-          keyExtractor={(n) => n.id}
-          contentContainerStyle={st.body}
-          keyboardShouldPersistTaps="handled"
-          renderItem={({ item: n }) => (
-            <Pressable onPress={() => setEditing({ id: n.id, text: n.text })} style={({ pressed }) => [st.card, pressed && { backgroundColor: C.edge }]} accessibilityRole="button" accessibilityHint="Tap to edit">
-              {!!n.text && <Text style={st.text} numberOfLines={6}>{n.text}</Text>}
-              <View style={st.metaRow}>
-                <Text style={st.meta} numberOfLines={1}>
-                  {[n.url && (n.title || hostOf(n.url)), !space && spaceName(n.space), new Date(n.editedAt).toLocaleDateString()].filter(Boolean).join(' · ')}
-                </Text>
-                {!!n.url && (
-                  <Pressable onPress={() => onOpen?.(n.url)} hitSlop={8} style={st.icon} accessibilityLabel="Open the page this came from">
-                    <PixelIcon name="forward" size={12} color={C.teal} />
-                  </Pressable>
-                )}
-                <Pressable onPress={() => Share.share({ message: [n.text, n.url].filter(Boolean).join('\n\n') })} hitSlop={8} style={st.icon} accessibilityLabel="Share note">
-                  <PixelIcon name="share" size={12} color={C.muted} />
-                </Pressable>
-                <Pressable
-                  onPress={() => Alert.alert('Delete note?', '', [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => removeNote(n.id) }])}
-                  hitSlop={8}
-                  style={st.icon}
-                  accessibilityLabel="Delete note"
-                >
-                  <PixelIcon name="close" size={12} color={C.muted} />
-                </Pressable>
-              </View>
+      )}
+      <FlatList
+        data={shown}
+        keyExtractor={(n) => n.id}
+        contentContainerStyle={f.list}
+        keyboardShouldPersistTaps="handled"
+        renderItem={({ item: n }) => (
+          <PixelFrame variant="panel" style={st.card}>
+            <Pressable onPress={() => setEditing({ id: n.id, text: n.text })} style={({ pressed }) => [st.main, pressed && { backgroundColor: C.hover }]} accessibilityRole="button" accessibilityHint="Tap to edit">
+              <Text style={f.text} numberOfLines={6}>{n.text || n.title || hostOf(n.url)}</Text>
             </Pressable>
-          )}
-          ListEmptyComponent={<Text style={st.empty}>{query ? 'No notes match.' : 'No notes yet. Highlight text on a page and choose "Save to notes", use Menu → Save page to notes, or tap NEW.'}</Text>}
-        />
-        <Modal visible={!!editing} transparent animationType="fade" onRequestClose={() => setEditing(null)} statusBarTranslucent>
-          <View style={st.scrim}>
-            <View style={st.sheet}>
-              <PText>{editing?.id ? 'EDIT NOTE' : 'NEW NOTE'}</PText>
-              <Field value={editing?.text || ''} onChangeText={(t) => setEditing((e) => ({ ...e, text: t }))} multiline autoFocus style={st.editor} placeholder="Write anything…" autoCapitalize="sentences" autoCorrect />
-              <View style={st.actions}>
-                <PButton small label="CANCEL" onPress={() => setEditing(null)} />
-                <PButton small hot label="SAVE" onPress={save} />
-              </View>
+            <View style={st.meta}>
+              <Text style={[f.rowSub, { flex: 1 }]} numberOfLines={1}>
+                {[n.url && (n.title || hostOf(n.url)), !space && spaces.length > 1 && spaceName(n.space), new Date(n.editedAt).toLocaleDateString()].filter(Boolean).join(' · ')}
+              </Text>
+              {!!n.url && <IconButton icon="link" label="Open the page this came from" onPress={() => onOpen?.(n.url)} />}
+              <IconButton icon="share" label="Share note" onPress={() => Share.share({ message: [n.text, n.url].filter(Boolean).join('\n\n') })} />
+              <IconButton icon="trash" label="Delete note" onPress={() => Alert.alert('Delete note?', '', [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => removeNote(n.id) }])} />
             </View>
-          </View>
-        </Modal>
-      </View>
-    </Modal>
+          </PixelFrame>
+        )}
+        ListEmptyComponent={<Empty title={query ? 'No match' : 'No notes yet'}>{query ? 'Try another word.' : 'Highlight text on a page and choose "Save to notes", use Menu, then Save page to notes, or tap New.'}</Empty>}
+      />
+      <Dialog visible={!!editing} onClose={() => setEditing(null)} title={editing?.id ? 'Edit note' : 'New note'}>
+        <Field value={editing?.text || ''} onChangeText={(t) => setEditing((e) => ({ ...e, text: t }))} multiline autoFocus style={{ minHeight: 180 }} placeholder="Write anything…" autoCapitalize="sentences" autoCorrect accessibilityLabel="Note" />
+        <View style={f.actions}>
+          <PButton hot label="Save" onPress={save} />
+          <PButton label="Cancel" onPress={() => setEditing(null)} />
+        </View>
+      </Dialog>
+    </FullPage>
   )
 }
 
 const st = StyleSheet.create({
-  wrap: { flex: 1, backgroundColor: C.bg },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: C.panel, borderBottomWidth: 3, borderBottomColor: C.edge },
-  title: { flex: 1, ...px(10) },
-  chips: { flexGrow: 0, marginTop: 10 },
-  chipRow: { paddingHorizontal: 14, gap: 8 },
-  chip: { height: 32, paddingHorizontal: 10, borderWidth: 3, borderColor: C.edge, backgroundColor: C.panel, alignItems: 'center', justifyContent: 'center' },
-  chipOn: { backgroundColor: C.teal, borderColor: C.tealDark },
-  chipText: { ...px(7), color: C.muted },
-  search: { marginHorizontal: 14, marginTop: 10 },
-  body: { padding: 14, paddingBottom: 40 },
-  card: { borderWidth: 2, borderColor: C.edge, backgroundColor: C.panel, padding: 10, marginBottom: 8, gap: 6 },
-  text: { color: C.ink, fontSize: 15, lineHeight: 21 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  meta: { flex: 1, color: C.muted, fontSize: 12, lineHeight: 16 },
-  icon: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
-  empty: { color: C.muted, textAlign: 'center', paddingVertical: 40, paddingHorizontal: 10, lineHeight: 20 },
-  scrim: { flex: 1, backgroundColor: 'rgba(5,5,15,0.7)', justifyContent: 'center', padding: 16 },
-  sheet: { backgroundColor: C.panel, borderWidth: 3, borderColor: C.edge, padding: 16, gap: 10 },
-  editor: { minHeight: 160, textAlignVertical: 'top', paddingTop: 10 },
-  actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
+  card: { marginBottom: 8, paddingHorizontal: 6, paddingTop: 6, paddingBottom: 6 },
+  main: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 4 },
+  meta: { flexDirection: 'row', alignItems: 'center', paddingLeft: 8 },
 })

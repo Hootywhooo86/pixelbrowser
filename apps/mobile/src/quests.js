@@ -2,7 +2,8 @@
 // kept on this device; finishing a quest gives XP (src/xp.js) and queues a
 // 128bit event if the user connected an account and shares quests.
 
-import { useStore, getState, update } from './store'
+import { getState, update } from './store'
+import { useSlice } from './select'
 import { grantXp } from './xp'
 import { emit } from './events'
 import { progress, questList, isoWeek, QUEST_KINDS } from './quests-core'
@@ -28,6 +29,6 @@ export function track(kind, n = 1) {
 
 /** React hook: this week's quests as [{ id, title, progress, goal, done, xp }]. */
 export function useQuests() {
-  const state = useStore((s) => s.quests)
+  const state = useSlice('quests')
   return questList(state, isoWeek())
 }

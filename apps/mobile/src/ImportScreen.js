@@ -4,9 +4,8 @@ import { useState } from 'react'
 import { Modal, View, Text, ScrollView, StyleSheet, Alert } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { pickImportFile, readImport, importBookmarks, importPasswords, EXPORT_HELP } from './importer'
-import { PButton, PText, PCard, PHeader, PProgress } from './ui'
-import PixelIcon from './PixelIcon'
-import { C, px } from './theme'
+import { PButton, PHeader, PText, PCard, PProgress, ScreenHead } from './ui'
+import { C, px, sys } from './theme'
 
 export default function ImportScreen({ visible, onClose }) {
   const insets = useSafeAreaInsets()
@@ -57,19 +56,15 @@ export default function ImportScreen({ visible, onClose }) {
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={close} statusBarTranslucent navigationBarTranslucent>
       <View style={[st.wrap, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        <View style={st.head}>
-          <PixelIcon name="download" size={16} color={C.teal} />
-          <PText style={st.title}>IMPORT</PText>
-          <PButton small label="DONE" onPress={close} disabled={!!busy} />
-        </View>
+        <ScreenHead title="Import" onBack={close} />
         <ScrollView contentContainerStyle={st.body} keyboardShouldPersistTaps="handled">
           <Text style={st.lead}>Bring your bookmarks and passwords from Chrome, Brave, Edge, Firefox, Bitwarden, 1Password or LastPass. Everything stays on this phone, and passwords are stored encrypted.</Text>
 
-          {!found && !busy && <PButton hot icon="download" label="PICK AN EXPORT FILE" onPress={pick} style={{ alignSelf: 'flex-start' }} />}
+          {!found && !busy && <PButton hot icon="import" label="Pick an export file" onPress={pick} style={{ alignSelf: 'flex-start' }} />}
 
           {found && !busy && (
-            <PCard style={st.card}>
-              <PHeader color={C.orange}>{found.kind === 'bookmarks' ? 'BOOKMARKS FOUND' : 'PASSWORDS FOUND'}</PHeader>
+            <PCard>
+              <PText style={{ color: C.orangeText }}>{found.kind === 'bookmarks' ? 'Bookmarks found' : 'Passwords found'}</PText>
               <Text style={st.big}>{found.items.length.toLocaleString()}</Text>
               <Text style={st.muted} numberOfLines={1}>{found.name}</Text>
               {found.kind === 'bookmarks' && <Text style={st.muted}>In {folderCount} folder{folderCount === 1 ? '' : 's'}. Ones you already have are skipped.</Text>}
@@ -79,35 +74,35 @@ export default function ImportScreen({ visible, onClose }) {
                 </Text>
               )}
               <View style={st.row}>
-                <PButton hot label="IMPORT" onPress={run} />
-                <PButton label="CANCEL" onPress={reset} />
+                <PButton hot label="Import" onPress={run} />
+                <PButton label="Cancel" onPress={reset} />
               </View>
             </PCard>
           )}
 
           {busy && (
-            <PCard style={st.card}>
-              <PHeader>IMPORTING…</PHeader>
+            <PCard>
+              <PText>Importing…</PText>
               <PProgress value={busy.total ? busy.done / busy.total : 0} />
               <Text style={st.muted}>{busy.done.toLocaleString()} of {busy.total.toLocaleString()}</Text>
             </PCard>
           )}
 
           {result && (
-            <PCard style={st.card} color={C.teal}>
-              <PHeader color={C.teal}>DONE</PHeader>
+            <PCard color={C.teal}>
+              <PText style={{ color: C.teal }}>Done</PText>
               <Text style={st.text}>
                 Added {result.added.toLocaleString()} {result.kind === 'bookmarks' ? 'bookmarks' : 'passwords'}
                 {result.skipped ? `, skipped ${result.skipped.toLocaleString()} you already had or couldn't use` : ''}.
               </Text>
               {result.kind === 'passwords' && <Text style={st.warn}>Now delete the .csv file from your Downloads and Drive. It isn't encrypted.</Text>}
-              <PButton label="IMPORT ANOTHER FILE" onPress={pick} style={{ alignSelf: 'flex-start' }} />
+              <PButton label="Import another file" onPress={pick} style={{ alignSelf: 'flex-start' }} />
             </PCard>
           )}
 
-          <PHeader style={{ marginTop: 18 }}>HOW TO EXPORT</PHeader>
+          <PHeader>How to export</PHeader>
           {EXPORT_HELP.map((h) => (
-            <View key={h.title} style={st.help}>
+            <PCard key={h.title}>
               <Text style={st.helpTitle}>{h.title}</Text>
               {h.steps.map((s, i) => (
                 <Text key={i} style={st.step}>
@@ -115,7 +110,7 @@ export default function ImportScreen({ visible, onClose }) {
                   {s}
                 </Text>
               ))}
-            </View>
+            </PCard>
           ))}
         </ScrollView>
       </View>
@@ -125,17 +120,13 @@ export default function ImportScreen({ visible, onClose }) {
 
 const st = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: C.bg },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: C.panel, borderBottomWidth: 3, borderBottomColor: C.edge },
-  title: { flex: 1, ...px(10) },
-  body: { padding: 16, paddingBottom: 40, gap: 12 },
-  lead: { color: C.ink, fontSize: 15, lineHeight: 22 },
-  card: { gap: 8 },
-  big: { ...px(20), color: C.ink },
-  text: { color: C.ink, fontSize: 15, lineHeight: 21 },
-  muted: { color: C.muted, fontSize: 13, lineHeight: 19 },
-  warn: { color: C.orange, fontSize: 13, lineHeight: 19 },
+  body: { paddingHorizontal: 12, paddingTop: 4, paddingBottom: 48, gap: 12, width: '100%', maxWidth: 720, alignSelf: 'center' },
+  lead: { ...sys(15, 22), color: C.ink },
+  big: { ...px(32), color: C.ink },
+  text: { ...sys(16, 22), color: C.ink },
+  muted: { ...sys(14, 20), color: C.muted },
+  warn: { ...sys(14, 20), color: C.orangeText },
   row: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  help: { gap: 4, marginBottom: 6 },
-  helpTitle: { color: C.ink, fontSize: 15, fontWeight: '700', lineHeight: 21 },
-  step: { color: C.muted, fontSize: 13, lineHeight: 19, paddingLeft: 4 },
+  helpTitle: { ...sys(16, 21, '600'), color: C.ink },
+  step: { ...sys(14, 20), color: C.muted },
 })

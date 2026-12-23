@@ -10,10 +10,13 @@ import { WEB_APPS, EXTRACT_PAGE, isYouTubeWatch } from '@pixelbrowser/ai-core'
 import { ask, session, answerConfirm } from './ai'
 import { useStore } from './store'
 import { track } from './quests'
-import { PButton, PText } from './ui'
+import { IconButton, PButton, PText } from './ui'
+import { Chip } from './ScreenFrame'
+import PixelFrame, { U } from './pixel/PixelFrame'
+import PixelIcon from './PixelIcon'
 import Mascot from './Mascot'
 import { Markdown } from './markdown'
-import { C, PIXEL_FONT, px } from './theme'
+import { C, px, sys } from './theme'
 
 const TOOL_TEXT = {
   list_tabs: () => 'checking your tabs',
@@ -122,12 +125,12 @@ export default function AIPanel({ browser, visible, side = false, request, onClo
   }, [space])
 
   useEffect(() => {
-    setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 50)
+    if (items.length) setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 50)
   }, [items.length])
 
   const answer = (item, ok) => {
     answerConfirm(item.id, ok)
-    setItems((x) => x.map((i) => (i === item ? { ...i, answered: ok ? 'ALLOWED' : 'DECLINED' } : i)))
+    setItems((x) => x.map((i) => (i === item ? { ...i, answered: ok ? 'Allowed' : 'Declined' } : i)))
   }
 
   const sharePage = async () => {
@@ -147,58 +150,76 @@ export default function AIPanel({ browser, visible, side = false, request, onClo
     if (browser.tabs().some((t) => t.id === id)) browser.selectTab(id)
   }
 
+  const failed = items[items.length - 1]?.kind === 'error'
+  const face = privateTab ? 'sleep' : talking ? 'talking' : busy ? 'thinking' : failed ? 'error' : 'idle'
+  const agent = mode === 'agent'
+
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={[side ? st.side : [st.panel, { height: tall || app ? '88%' : '58%' }], !visible && { display: 'none' }]}
+      style={[side ? st.side : [st.panel, { height: tall || app ? '88%' : '62%' }], !visible && { display: 'none' }]}
     >
+      {!side && (
+        <Pressable onPress={() => setTall(!tall)} style={st.gripArea} accessibilityRole="button" accessibilityLabel={tall ? 'Make the panel smaller' : 'Make the panel taller'} hitSlop={{ top: 8, bottom: 8 }}>
+          <View style={st.grip} />
+        </Pressable>
+      )}
       {/* header */}
       <View style={[st.head, side && { paddingTop: 8 }]}>
-        {!side && <Pressable onPress={() => setTall(!tall)} style={st.grip} accessibilityLabel={tall ? 'Make the panel smaller' : 'Make the panel taller'} hitSlop={10} />}
         {app ? (
           <>
-            <PButton small icon="back" label="BITTER" onPress={() => setApp(null)} />
-            <PText style={{ flex: 1 }} numberOfLines={1}>{WEB_APPS[app]?.label.toUpperCase()}</PText>
-            <PButton small hot icon="share" label="SHARE PAGE" onPress={sharePage} />
+            <IconButton icon="back" label="Back to Bitter" onPress={() => setApp(null)} />
+            <PText style={st.title} numberOfLines={1}>{WEB_APPS[app]?.label}</PText>
+            <PButton small hot icon="share" label="Share page" onPress={sharePage} />
           </>
         ) : (
           <>
-            <Mascot state={busy ? 'thinking' : talking ? 'talking' : 'idle'} size={28} />
+            <Mascot state={face} size={32} paused={!visible} style={{ marginHorizontal: 6 }} />
             <View style={{ flex: 1, minWidth: 0 }}>
-              <PText numberOfLines={1}>BITTER</PText>
-              {space && space !== 'personal' && <Text style={st.space} numberOfLines={1}>{(spaceName || space).toUpperCase()}</Text>}
+              <PText style={st.title} numberOfLines={1}>Bitter</PText>
+              {!!space && space !== 'personal' && <Text style={st.sub} numberOfLines={1}>{spaceName || space}</Text>}
             </View>
-            <PButton small label={view === 'apps' ? 'CHAT' : 'APPS'} onPress={() => setView(view === 'apps' ? 'chat' : 'apps')} />
-            <PButton small icon="plus" label="NEW" onPress={() => { session.newChat(); setItems([]) }} />
+            <PButton small label={view === 'apps' ? 'Chat' : 'Apps'} onPress={() => setView(view === 'apps' ? 'chat' : 'apps')} />
+            <PButton small icon="plus" label="New" accessibilityLabel="New chat" onPress={() => { session.newChat(); setItems([]) }} />
           </>
         )}
-        <PButton small icon="close" accessibilityLabel="Close Bitter" onPress={onClose} />
+        <IconButton icon="close" label="Close Bitter" onPress={onClose} />
       </View>
 
       {app ? (
         <WebView ref={appView} source={{ uri: WEB_APPS[app].url }} style={{ flex: 1, backgroundColor: C.bg }} setSupportMultipleWindows={false} />
       ) : view === 'apps' ? (
         <ScrollView contentContainerStyle={st.apps}>
-          <Text style={st.muted}>Use any AI with your own account. Tap SHARE PAGE to paste the page into it.</Text>
+          <Text style={st.muted}>Use any AI with your own account. Tap Share page to paste the page into it.</Text>
           <View style={st.grid}>
             {Object.entries(WEB_APPS).map(([id, a]) => (
-              <PButton key={id} label={a.label.toUpperCase()} onPress={() => setApp(id)} style={{ width: '47%' }} />
+              <PButton key={id} label={a.label} onPress={() => setApp(id)} style={{ width: '47%', flexGrow: 1 }} />
             ))}
           </View>
         </ScrollView>
       ) : privateTab ? (
-        <View style={st.apps}>
-          <Text style={st.muted}>Bitter is off in private tabs, so nothing you do there leaves this phone.</Text>
+        <View style={st.asleep}>
+          <Mascot state="sleep" size={128} />
+          <PText style={{ fontSize: 26 }}>Bitter is asleep</PText>
+          <Text style={[st.muted, { textAlign: 'center' }]}>Bitter is off in private tabs, so nothing you do there leaves this phone.</Text>
         </View>
       ) : (
         <>
-          <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={st.list}>
+          <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={st.list} keyboardShouldPersistTaps="handled">
             {items.length === 0 && (
               <View style={{ gap: 8 }}>
-                <Text style={st.muted}>Hi! I'm Bitter. I can read this page, compare tabs and search the web. In AGENT mode I can tap and type for you.</Text>
+                <PixelFrame variant="panel" style={st.hello}>
+                  <Mascot state="happy" size={64} />
+                  <Text style={[st.text, { flex: 1 }]}>Hi! I'm Bitter. I can read this page, compare tabs and search the web. In Agent mode I can tap and type for you.</Text>
+                </PixelFrame>
                 {SUGGEST[mode].map((q) => (
-                  <Pressable key={q} style={st.suggest} onPress={() => send(q, q.includes('open tabs') ? { tabIds: tabs.map((t) => t.id) } : {})}>
-                    <Text style={st.suggestText}>{q}</Text>
+                  <Pressable key={q} accessibilityRole="button" onPress={() => send(q, q.includes('open tabs') ? { tabIds: tabs.map((t) => t.id) } : {})}>
+                    {({ pressed }) => (
+                      <PixelFrame variant="button" pressed={pressed} style={st.suggest}>
+                        <Text style={[st.text, { flex: 1 }]}>{q}</Text>
+                        <PixelIcon name="send" size={24} />
+                      </PixelFrame>
+                    )}
                   </Pressable>
                 ))}
               </View>
@@ -207,52 +228,58 @@ export default function AIPanel({ browser, visible, side = false, request, onClo
               <Item key={i} item={item} onAnswer={answer} onLink={openUrl} onTab={selectTab} onOpenSettings={onOpenSettings} />
             ))}
           </ScrollView>
-          {!!status && <Text style={st.status} numberOfLines={2}>{'> '}{status}</Text>}
+          {!!status && (
+            <Text style={st.status} numberOfLines={2} accessibilityLiveRegion="polite">
+              {status[0].toUpperCase() + status.slice(1)}
+            </Text>
+          )}
 
           {/* composer */}
           <View style={[st.composer, side && { paddingBottom: 10 }]}>
-            <View style={[st.row, { flexWrap: 'wrap' }]}>
-              <Chip label="SUMMARIZE PAGE" onPress={() => !busy && (track('summarized'), summarizePage())} bright />
-              {onVideo && <Chip label="SUMMARIZE VIDEO" onPress={() => !busy && (track('summarized'), summarizeVideo())} bright color={C.orange} />}
-            </View>
-            <View style={st.row}>
+            <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={st.chips} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <Chip label="Summarize page" onPress={() => !busy && (track('summarized'), summarizePage())} />
+              {onVideo && <Chip icon="video" label="Summarize video" onPress={() => !busy && (track('summarized'), summarizeVideo())} />}
               {picked.length ? (
-                <Chip on label={`${picked.length} TAB${picked.length > 1 ? 'S' : ''} ×`} onPress={() => setPicked([])} />
+                <Chip on label={`${picked.length} tab${picked.length > 1 ? 's' : ''} picked`} accessibilityLabel={`${picked.length} tabs picked. Tap to use only this tab.`} onPress={() => setPicked([])} />
               ) : (
-                <Chip on={includePage} label={includePage ? `THIS TAB: ${(active?.title || 'New tab').slice(0, 18)}` : 'NO PAGE'} onPress={() => setIncludePage(!includePage)} />
+                <Chip on={includePage} icon={includePage ? 'check' : undefined} label={includePage ? `This tab: ${(active?.title || 'New tab').slice(0, 18)}` : 'No page'} onPress={() => setIncludePage(!includePage)} />
               )}
-              <Chip label="+ TABS" onPress={() => setShowPicker(!showPicker)} />
-              <Text style={[st.muted, { marginLeft: 'auto', fontSize: 11 }]} numberOfLines={1}>{provider} · {model || 'default'}</Text>
-            </View>
+              <Chip icon="tabs" label="Pick tabs" on={showPicker} onPress={() => setShowPicker(!showPicker)} />
+            </ScrollView>
             {showPicker && (
-              <View style={st.picker}>
-                {tabs.map((t) => {
-                  const on = picked.includes(t.id)
-                  return (
-                    <Pressable key={t.id} onPress={() => setPicked(on ? picked.filter((x) => x !== t.id) : [...picked, t.id])}>
-                      <Text style={{ color: on ? C.teal : C.ink, paddingVertical: 4 }} numberOfLines={1}>{on ? '[x] ' : '[ ] '}{t.title}</Text>
-                    </Pressable>
-                  )
-                })}
-              </View>
+              <PixelFrame variant="input" style={st.picker}>
+                <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled">
+                  {tabs.map((t) => {
+                    const on = picked.includes(t.id)
+                    return (
+                      <Pressable key={t.id} onPress={() => setPicked(on ? picked.filter((x) => x !== t.id) : [...picked, t.id])} style={({ pressed }) => [st.pick, pressed && { backgroundColor: C.hover }]} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={t.title}>
+                        <View style={{ width: 24, height: 24 }}>{on ? <PixelIcon name="check" size={24} /> : null}</View>
+                        <Text style={[st.text, { flex: 1 }]} numberOfLines={1}>{t.title}</Text>
+                      </Pressable>
+                    )
+                  })}
+                </ScrollView>
+              </PixelFrame>
             )}
             <View style={st.row}>
               {['ask', 'agent'].map((m) => (
-                <Pressable key={m} onPress={() => setMode(m)} style={[st.mode, mode === m && { backgroundColor: m === 'agent' ? C.pink : C.teal, borderColor: m === 'agent' ? '#a02a55' : C.tealDark }]}>
-                  <Text style={[st.modeText, mode === m && { color: C.bg }]}>{m.toUpperCase()}</Text>
-                </Pressable>
+                <PButton key={m} small hot={mode === m} tone={mode === m && m === 'agent' ? 'danger' : undefined} label={m === 'agent' ? 'Agent' : 'Ask'} accessibilityLabel={`${m === 'agent' ? 'Agent' : 'Ask'} mode${mode === m ? ', on' : ''}`} onPress={() => setMode(m)} />
               ))}
+              <Text style={[st.sub, { flex: 1, textAlign: 'right' }]} numberOfLines={1}>{`${provider} · ${model || 'default'}`}</Text>
             </View>
-            <View style={[st.row, { alignItems: 'stretch' }]}>
-              <TextInput
-                style={st.input}
-                value={input}
-                onChangeText={setInput}
-                placeholder={mode === 'agent' ? 'Tell Bitter what to do on this page…' : 'Ask about this page…'}
-                placeholderTextColor={C.muted}
-                multiline
-              />
-              <PButton hot={!busy} label={busy ? 'STOP' : 'SEND'} onPress={() => (busy ? session.stop() : send())} style={{ height: 'auto' }} />
+            <View style={[st.row, { alignItems: 'flex-end' }]}>
+              <PixelFrame variant={input ? 'focus' : 'input'} style={{ flex: 1 }}>
+                <TextInput
+                  style={st.input}
+                  value={input}
+                  onChangeText={setInput}
+                  placeholder={agent ? 'Tell Bitter what to do…' : 'Ask about this page…'}
+                  placeholderTextColor={C.muted}
+                  accessibilityLabel={agent ? 'Tell Bitter what to do on this page' : 'Ask Bitter'}
+                  multiline
+                />
+              </PixelFrame>
+              <PButton hot={!busy} icon={busy ? 'stop' : 'send'} accessibilityLabel={busy ? 'Stop' : 'Send'} onPress={() => (busy ? session.stop() : send())} />
             </View>
           </View>
         </>
@@ -261,37 +288,21 @@ export default function AIPanel({ browser, visible, side = false, request, onClo
   )
 }
 
-function Chip({ label, on, onPress, bright, color }) {
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      hitSlop={4}
-      style={({ pressed }) => [st.chip, on && { borderColor: C.teal }, color && { borderColor: color }, pressed && { backgroundColor: C.edge }]}
-    >
-      <Text style={[st.chipText, (on || bright) && { color: C.ink }]} numberOfLines={1}>{label}</Text>
-    </Pressable>
-  )
-}
-
-/** Source chips under an answer: a link opens in a new tab; "TAB 3" switches to that tab. */
+/** Source chips under an answer: a link opens in a new tab; "Tab 3" switches to that tab. */
 function Sources({ sources, onLink, onTab }) {
   if (!sources?.length) return null
   return (
     <View style={st.sources}>
-      <Text style={st.sourcesLabel}>SOURCES</Text>
-      {sources.map((s, i) =>
-        s.type === 'tab' ? (
-          <Pressable key={i} onPress={() => onTab(s.tabId)} style={[st.src, { borderColor: C.orange }]} accessibilityLabel={`Switch to tab ${s.tabId}`}>
-            <Text style={[st.srcText, { color: C.orange }]}>TAB {s.tabId}</Text>
-          </Pressable>
-        ) : (
-          <Pressable key={i} onPress={() => onLink(s.url)} style={st.src} accessibilityLabel={`Open ${s.title}`}>
-            <Text style={st.srcText} numberOfLines={1}>{(s.host || s.title).slice(0, 26)}</Text>
-          </Pressable>
-        )
-      )}
+      <PText style={{ color: C.muted }}>Sources</PText>
+      <View style={st.grid}>
+        {sources.map((s, i) =>
+          s.type === 'tab' ? (
+            <Chip key={i} icon="tabs" label={`Tab ${s.tabId}`} onPress={() => onTab(s.tabId)} accessibilityLabel={`Switch to tab ${s.tabId}`} />
+          ) : (
+            <Chip key={i} label={(s.host || s.title).slice(0, 26)} onPress={() => onLink(s.url)} accessibilityLabel={`Open ${s.title}`} />
+          )
+        )}
+      </View>
     </View>
   )
 }
@@ -300,40 +311,48 @@ function Item({ item, onAnswer, onLink, onTab, onOpenSettings }) {
   switch (item.kind) {
     case 'user':
       return (
-        <View style={st.user}>
-          <Text style={st.userTag}>{item.mode === 'agent' ? 'AGENT' : 'ASK'}</Text>
-          <Text style={{ color: C.bg, fontSize: 15 }}>{item.text}</Text>
-        </View>
+        <PixelFrame variant="primary" style={st.user}>
+          {item.mode === 'agent' ? <PText style={{ color: C.onTeal }}>Agent</PText> : null}
+          <Text style={[st.text, { color: C.onTeal }]}>{item.text}</Text>
+        </PixelFrame>
       )
     case 'ai':
       return (
-        <View style={st.ai}>
+        <PixelFrame variant="panel" style={st.ai}>
           <Markdown text={item.text} onLink={onLink} onTab={onTab} />
           <Sources sources={item.sources} onLink={onLink} onTab={onTab} />
-        </View>
+        </PixelFrame>
       )
     case 'tool':
-      return <Text style={[st.tool, { borderLeftColor: item.ok === undefined ? C.edge : item.ok ? C.teal : C.pink }]}>{'> '}{item.text}</Text>
+      return (
+        <View style={st.tool}>
+          <PixelIcon name={item.ok === undefined ? 'more' : item.ok ? 'check' : 'warning'} size={24} />
+          <Text style={[st.sub, { flex: 1 }]}>{item.text[0]?.toUpperCase() + item.text.slice(1)}</Text>
+        </View>
+      )
     case 'confirm':
       return (
-        <View style={st.confirm}>
-          <PText style={{ color: C.orange, fontSize: 8 }}>{item.answered || (item.budget ? 'SPENDING CAP REACHED' : item.read ? 'SHARE THIS PAGE?' : 'ALLOW THIS STEP?')}</PText>
-          <Text style={{ color: C.ink, marginTop: 6 }}>{item.reason}</Text>
-          {!!item.url && <Text style={[st.muted, { fontSize: 11 }]}>{item.url}</Text>}
+        <PixelFrame variant="panel" color={C.warnBg} style={st.ai}>
+          <View style={st.row}>
+            <PixelIcon name={item.budget ? 'coin' : item.read ? 'eye' : 'warning'} size={32} />
+            <PText style={{ color: C.warnInk, fontSize: 24, flex: 1 }}>{item.answered || (item.budget ? 'Spending cap reached' : item.read ? 'Share this page?' : 'Allow this step?')}</PText>
+          </View>
+          <Text style={st.text}>{item.reason}</Text>
+          {!!item.url && <Text style={st.sub} numberOfLines={2}>{item.url}</Text>}
           {!item.answered && (
             <View style={st.row}>
-              <PButton hot color={C.orange} label={item.budget ? 'CONTINUE' : 'ALLOW'} onPress={() => onAnswer(item, true)} />
-              <PButton label={item.budget ? 'STOP' : 'NO'} onPress={() => onAnswer(item, false)} />
+              <PButton tone="amber" label={item.budget ? 'Continue' : 'Allow'} onPress={() => onAnswer(item, true)} />
+              <PButton label={item.budget ? 'Stop' : 'No'} onPress={() => onAnswer(item, false)} />
             </View>
           )}
-        </View>
+        </PixelFrame>
       )
     case 'error':
       return (
-        <View style={[st.ai, { borderColor: C.pink }]}>
-          <Text style={{ color: C.ink }}>{item.text}</Text>
-          {item.openSettings && <PButton hot label="OPEN SETTINGS" onPress={onOpenSettings} style={{ marginTop: 8, alignSelf: 'flex-start' }} />}
-        </View>
+        <PixelFrame variant="panel" color={C.dangerBg} style={st.ai}>
+          <Text style={st.text}>{item.text}</Text>
+          {item.openSettings && <PButton hot label="Open settings" onPress={onOpenSettings} style={{ alignSelf: 'flex-start' }} />}
+        </PixelFrame>
       )
     case 'notice':
       return <Text style={[st.muted, { textAlign: 'center' }]}>{item.text}</Text>
@@ -343,33 +362,30 @@ function Item({ item, onAnswer, onLink, onTab, onOpenSettings }) {
 }
 
 const st = StyleSheet.create({
-  panel: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: C.bg, borderTopWidth: 3, borderTopColor: C.teal },
-  side: { flex: 1, backgroundColor: C.bg, borderLeftWidth: 3, borderLeftColor: C.teal },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 52, paddingHorizontal: 10, paddingTop: 14, paddingBottom: 8, backgroundColor: C.panel, borderBottomWidth: 3, borderBottomColor: C.edge },
-  grip: { position: 'absolute', top: 4, left: '42%', width: '16%', height: 5, backgroundColor: C.edge },
-  space: { ...px(6), color: C.orange, marginTop: 3 },
-  sources: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: C.edge },
-  sourcesLabel: { ...px(6), color: C.muted, marginRight: 2 },
-  src: { borderWidth: 2, borderColor: C.edge, backgroundColor: C.bg, paddingHorizontal: 6, paddingVertical: 5, maxWidth: 170 },
-  srcText: { ...px(7), color: C.teal },
+  panel: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: C.bg, borderTopWidth: U, borderTopColor: C.outline },
+  side: { flex: 1, backgroundColor: C.bg, borderLeftWidth: U, borderLeftColor: C.outline },
+  gripArea: { height: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: C.panel, borderTopWidth: U, borderTopColor: C.panelHi },
+  grip: { width: 48, height: 4, backgroundColor: C.panelHi },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 56, paddingHorizontal: 6, paddingBottom: 6, backgroundColor: C.panel, borderBottomWidth: U, borderBottomColor: C.outline },
+  title: { ...px(26), color: C.ink, flexShrink: 1, flexGrow: 1 },
+  sub: { ...sys(13, 18), color: C.muted },
+  sources: { gap: 6, marginTop: 4, paddingTop: 8, borderTopWidth: U, borderTopColor: C.hover },
   list: { padding: 12, gap: 10 },
+  hello: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 14 },
   apps: { padding: 12, gap: 12 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  muted: { color: C.muted, fontSize: 13 },
-  suggest: { borderWidth: 3, borderRightWidth: 5, borderBottomWidth: 5, borderColor: C.edge, borderRightColor: '#05050f', borderBottomColor: '#05050f', backgroundColor: C.panel, padding: 10 },
-  suggestText: { color: C.ink, ...px(8) },
-  user: { alignSelf: 'flex-end', maxWidth: '88%', backgroundColor: C.teal, padding: 10, borderRightWidth: 4, borderBottomWidth: 4, borderColor: C.tealDark },
-  userTag: { ...px(7), color: C.bg, opacity: 0.7, marginBottom: 4 },
-  ai: { backgroundColor: C.panel, borderWidth: 3, borderColor: C.edge, padding: 10 },
-  tool: { ...px(7), color: C.muted, borderLeftWidth: 3, paddingLeft: 8, paddingVertical: 2 },
-  confirm: { borderWidth: 3, borderColor: C.orange, backgroundColor: '#2a1a05', padding: 10 },
-  status: { ...px(8), color: C.orange, paddingHorizontal: 12, paddingVertical: 6 },
-  composer: { padding: 10, gap: 8, backgroundColor: C.panel, borderTopWidth: 3, borderTopColor: C.edge, paddingBottom: 12 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  chip: { borderWidth: 2, borderColor: C.edge, backgroundColor: C.bg, paddingHorizontal: 7, minHeight: 26, justifyContent: 'center', maxWidth: '60%' },
-  chipText: { ...px(7), color: C.muted },
-  picker: { borderWidth: 2, borderColor: C.edge, backgroundColor: C.bg, paddingHorizontal: 8, maxHeight: 140 },
-  mode: { borderWidth: 3, borderColor: C.edge, backgroundColor: C.bg, paddingHorizontal: 12, height: 32, justifyContent: 'center' },
-  modeText: { ...px(8), color: C.muted },
-  input: { flex: 1, minHeight: 44, maxHeight: 110, backgroundColor: C.bg, borderWidth: 3, borderColor: C.edge, color: C.ink, paddingHorizontal: 10, paddingVertical: 10, fontSize: 15, textAlignVertical: 'top' },
+  asleep: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  muted: { ...sys(15, 22), color: C.muted },
+  text: { ...sys(15, 21), color: C.ink },
+  suggest: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 14, paddingTop: 8, paddingBottom: 10 },
+  user: { alignSelf: 'flex-end', maxWidth: '88%', paddingHorizontal: 14, paddingTop: 10, paddingBottom: 12 },
+  ai: { gap: 8, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 14 },
+  tool: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 6 },
+  status: { ...px(20), color: C.orangeText, paddingHorizontal: 14, paddingVertical: 6 },
+  composer: { gap: 8, paddingTop: 8, paddingHorizontal: 10, paddingBottom: 12, backgroundColor: C.panel, borderTopWidth: U, borderTopColor: C.outline },
+  chips: { gap: 6, paddingRight: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  picker: { maxHeight: 176, paddingVertical: 4, paddingHorizontal: 4 },
+  pick: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, paddingHorizontal: 8 },
+  input: { minHeight: 52, maxHeight: 120, color: C.ink, paddingHorizontal: 14, paddingVertical: 14, fontSize: 16, lineHeight: 21, textAlignVertical: 'top', includeFontPadding: false, outlineStyle: 'none' },
 })

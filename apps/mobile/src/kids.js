@@ -8,10 +8,12 @@
 import { useEffect, useState } from 'react'
 import { View, Text, AppState } from 'react-native'
 import * as Crypto from 'expo-crypto'
-import { getState, update, getSecret, setSecret, useStore } from './store'
+import { getState, update, getSecret, setSecret } from './store'
+import { useSlice } from './select'
 import { safeSearchUrl as safeCore, kidsAllows } from './web-tools-core'
 import { PButton, PText, Field } from './ui'
-import { C, px } from './theme'
+import Mascot from './Mascot'
+import { C } from './theme'
 
 const PIN = 'kids:pin'
 const today = () => new Date().toISOString().slice(0, 10)
@@ -106,7 +108,7 @@ export function startScreenTime() {
 
 /** React hook: { on, locked, minutesLeft } — locked when today's time is used up. */
 export function useKids() {
-  const k = useStore((s) => s.kids) || {}
+  const k = useSlice('kids') || {}
   const left = minutesLeft()
   return { on: !!k.on, locked: !!k.on && left <= 0, minutesLeft: left }
 }
@@ -121,15 +123,15 @@ export function KidsLock({ reason = 'time', host = '', onBack }) {
   useEffect(() => setErr(''), [pin])
   return (
     <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 14 }}>
-      <PText style={{ ...px(14), color: C.orange, textAlign: 'center' }}>{reason === 'time' ? "TIME'S UP!" : 'NOT FOR KIDS'}</PText>
-      <Text style={{ color: C.ink, fontSize: 15, lineHeight: 22, textAlign: 'center' }}>
+      <Mascot state={reason === 'time' ? 'sleep' : 'error'} size={128} />
+      <PText style={{ fontSize: 32, color: C.orangeText, textAlign: 'center' }}>{reason === 'time' ? "Time's up!" : 'Not for kids'}</PText>
+      <Text style={{ color: C.ink, fontSize: 16, lineHeight: 24, textAlign: 'center' }}>
         {reason === 'time' ? 'Screen time for today is used up. Come back tomorrow, or ask a grown-up for more time.' : `${host || 'This site'} isn't allowed in kids mode.`}
       </Text>
-      {reason === 'blocked' && onBack && <PButton hot label="GO BACK" onPress={onBack} />}
+      {reason === 'blocked' && onBack && <PButton hot label="Go back" onPress={onBack} />}
       <Field value={pin} onChangeText={setPin} placeholder="Grown-up PIN" keyboardType="number-pad" secureTextEntry maxLength={8} style={{ width: 200, textAlign: 'center' }} accessibilityLabel="Parent PIN" />
       <PButton
-        small
-        label={reason === 'time' ? '+30 MINUTES' : 'ALLOW THIS SITE'}
+        label={reason === 'time' ? '+30 minutes' : 'Allow this site'}
         disabled={pin.length < 4}
         onPress={async () => {
           try {

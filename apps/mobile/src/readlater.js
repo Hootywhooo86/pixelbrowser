@@ -6,7 +6,8 @@
 
 import * as Crypto from 'expo-crypto'
 import * as FileSystem from 'expo-file-system/legacy'
-import { putRecord, liveRecords, useStore } from './store'
+import { putRecord, liveRecords } from './store'
+import { useRecords } from './select'
 import { track } from './quests'
 import { award } from './xp'
 
@@ -71,7 +72,7 @@ export async function removeFromList(id) {
 
 /** React hook: unread first (newest saved first), then read. */
 export function useReadingList() {
-  useStore((s) => s.records.readlater)
+  useRecords('readlater')
   return all()
     .map(asItem)
     .sort((a, b) => (!!a.readAt - !!b.readAt) || b.addedAt - a.addedAt)

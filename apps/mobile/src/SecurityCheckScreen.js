@@ -1,14 +1,13 @@
 // Password check: weak, reused and breached passwords, with a way to fix each.
 
 import { useState } from 'react'
-import { Modal, View, Text, ScrollView, Pressable, StyleSheet, Alert } from 'react-native'
+import { Modal, View, Text, ScrollView, StyleSheet, Alert } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { runSecurityCheck, useSecurityReport, setBreachCheck } from './breach'
 import { unlock } from './passwords'
 import { useStore } from './store'
-import { PButton, PText, PCard, PHeader, PProgress, PSwitch } from './ui'
-import PixelIcon from './PixelIcon'
-import { C, px } from './theme'
+import { PButton, PText, PCard, PProgress, PSwitch, ScreenHead } from './ui'
+import { C, sys } from './theme'
 
 const hostOf = (o) => String(o || '').replace(/^https?:\/\//, '')
 
@@ -40,49 +39,45 @@ export default function SecurityCheckScreen({ visible, onClose, onOpen }) {
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <View style={[st.wrap, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        <View style={st.head}>
-          <PixelIcon name="shield" size={16} color={C.teal} />
-          <PText style={st.title}>PASSWORD CHECK</PText>
-          <PButton small label="DONE" onPress={onClose} disabled={!!busy} />
-        </View>
+        <ScreenHead title="Password check" onBack={onClose} />
         <ScrollView contentContainerStyle={st.body}>
-          <PCard style={st.card}>
+          <PCard>
             <View style={st.rowCenter}>
               <View style={{ flex: 1 }}>
                 <Text style={st.text}>Breach alerts</Text>
                 <Text style={st.muted}>Check your passwords against known data leaks, now and once a week. Only the first 5 characters of a scrambled (SHA-1) copy of each password are sent to Have I Been Pwned. Your passwords never leave the phone.</Text>
               </View>
-              <PSwitch value={breachOn} onChange={setBreachCheck} label="ON" accessibilityLabel={breachOn ? 'Breach alerts on' : 'Breach alerts off'} />
+              <PSwitch value={breachOn} onChange={setBreachCheck} accessibilityLabel={breachOn ? 'Breach alerts on' : 'Breach alerts off'} />
             </View>
           </PCard>
 
           {busy ? (
-            <PCard style={st.card}>
-              <PHeader>CHECKING…</PHeader>
+            <PCard>
+              <PText>Checking…</PText>
               <PProgress value={busy.total ? busy.done / busy.total : 0} />
             </PCard>
           ) : (
-            <PButton hot icon="shield" label={report ? 'CHECK AGAIN' : 'CHECK MY PASSWORDS'} onPress={check} disabled={!count} style={{ alignSelf: 'flex-start' }} />
+            <PButton hot icon="keycheck" label={report ? 'Check again' : 'Check my passwords'} onPress={check} disabled={!count} style={{ alignSelf: 'flex-start' }} />
           )}
           {!count && <Text style={st.muted}>No saved passwords yet.</Text>}
 
           {report && !busy && (
             <>
-              <PCard style={st.card} color={issues ? C.orange : C.teal}>
-                <PHeader color={issues ? C.orange : C.teal}>{issues ? `${issues} THING${issues === 1 ? '' : 'S'} TO FIX` : 'ALL GOOD'}</PHeader>
+              <PCard color={issues ? C.orange : C.teal}>
+                <PText style={{ color: issues ? C.orange : C.teal }}>{issues ? `${issues} thing${issues === 1 ? '' : 's'} to fix` : 'All good'}</PText>
                 <Text style={st.muted}>
                   Checked {report.total} password{report.total === 1 ? '' : 's'} on {new Date(report.at).toLocaleString()}.
                   {report.checkedBreaches ? '' : ' Breach check was off.'}
                 </Text>
               </PCard>
 
-              {!!report.breached.length && <Section title="FOUND IN DATA BREACHES" color={C.pink} note="Change these first, on every site where you used them." items={report.breached.map((b) => ({ ...b, extra: `Seen ${b.count.toLocaleString()} times in leaks` }))} onFix={fix} />}
+              {!!report.breached.length && <Section title="Found in data breaches" color={C.pink} note="Change these first, on every site where you used them." items={report.breached.map((b) => ({ ...b, extra: `Seen ${b.count.toLocaleString()} times in leaks` }))} onFix={fix} />}
               {!!report.reused.length && (
                 <View style={{ gap: 6 }}>
-                  <PHeader color={C.orange}>REUSED PASSWORDS</PHeader>
+                  <PText style={{ color: C.orangeText }}>Reused passwords</PText>
                   <Text style={st.muted}>If one of these sites leaks, the others are at risk. Give each its own password.</Text>
                   {report.reused.map((g, i) => (
-                    <PCard key={i} style={st.card}>
+                    <PCard key={i}>
                       <Text style={st.muted}>Same password on {g.length} sites</Text>
                       {g.map((l) => (
                         <Item key={l.id} item={l} onFix={fix} />
@@ -91,7 +86,7 @@ export default function SecurityCheckScreen({ visible, onClose, onOpen }) {
                   ))}
                 </View>
               )}
-              {!!report.weak.length && <Section title="WEAK PASSWORDS" color={C.orange} note="Easy to guess. Use 12+ characters or a few random words." items={report.weak.map((w) => ({ ...w, extra: w.label }))} onFix={fix} />}
+              {!!report.weak.length && <Section title="Weak passwords" color={C.orange} note="Easy to guess. Use 12+ characters or a few random words." items={report.weak.map((w) => ({ ...w, extra: w.label }))} onFix={fix} />}
             </>
           )}
         </ScrollView>
@@ -103,7 +98,7 @@ export default function SecurityCheckScreen({ visible, onClose, onOpen }) {
 function Section({ title, color, note, items, onFix }) {
   return (
     <View style={{ gap: 6 }}>
-      <PHeader color={color}>{title}</PHeader>
+      <PText style={{ color: color }}>{title}</PText>
       <Text style={st.muted}>{note}</Text>
       {items.map((it) => (
         <Item key={it.id} item={it} onFix={onFix} />
@@ -119,19 +114,16 @@ function Item({ item, onFix }) {
         <Text style={st.text} numberOfLines={1}>{hostOf(item.origin)}</Text>
         <Text style={st.muted} numberOfLines={1}>{[item.username, item.extra].filter(Boolean).join(' · ')}</Text>
       </View>
-      <PButton small label="CHANGE" onPress={() => onFix(item.origin)} accessibilityLabel={`Change password on ${hostOf(item.origin)}`} />
+      <PButton small label="Change" onPress={() => onFix(item.origin)} accessibilityLabel={`Change password on ${hostOf(item.origin)}`} />
     </View>
   )
 }
 
 const st = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: C.bg },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: C.panel, borderBottomWidth: 3, borderBottomColor: C.edge },
-  title: { flex: 1, ...px(10) },
-  body: { padding: 16, paddingBottom: 40, gap: 12 },
-  card: { gap: 6 },
+  body: { paddingHorizontal: 12, paddingTop: 4, paddingBottom: 48, gap: 12, width: '100%', maxWidth: 720, alignSelf: 'center' },
   rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  text: { color: C.ink, fontSize: 15, lineHeight: 20, includeFontPadding: false },
-  muted: { color: C.muted, fontSize: 13, lineHeight: 19 },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 10, paddingVertical: 8, borderWidth: 2, borderColor: C.edge, backgroundColor: C.panel },
+  text: { ...sys(16, 22), color: C.ink },
+  muted: { ...sys(14, 20), color: C.muted },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 60, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: C.panel, borderBottomWidth: 2, borderBottomColor: C.hover },
 })
