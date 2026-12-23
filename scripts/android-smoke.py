@@ -13,10 +13,15 @@ os.makedirs(OUT, exist_ok=True)
 failed = []
 hits = []
 
+# Pages and their buttons are told apart by colour in a real screenshot: Android's
+# list of what's on screen (uiautomator) sometimes leaves out what's inside a page.
+BANDS = {'/': 'e01020', '/two': '10a040', '/three': '2040e0', '/popup': 'c010c0'}
+BUTTONS = {'CALLTHEM': '806000', 'NEXTPAGE': '008080', 'NEWWINDOW': '804080', 'SMALLPOPUP': '606060', 'GETFILE': 'a05010'}
+
 PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>Test page</title>
-<style>a,button{display:block;width:90%%;font:22px sans-serif;margin:14px 5%%;padding:14px 0;text-align:center;border:1px solid}</style>
-<h1>%s</h1><a href="tel:7805550100">CALLTHEM</a><a href="/two">NEXTPAGE</a><a href="/three" target=_blank>NEWWINDOW</a>
-<button onclick="window.open('/popup','p','width=300,height=300')">SMALLPOPUP</button><a href="/file.pdf">GETFILE</a><p id=t></p>
+<style>body{margin:0}h1{margin:0;padding:12px;color:#fff;background:#BAND}a,button{display:block;box-sizing:border-box;width:90%;height:56px;margin:12px 5%;font:20px/56px sans-serif;text-align:center;border:0;padding:0;color:#fff}</style>
+<h1>Page PATH</h1><a style="background:#806000" href="tel:7805550100">CALLTHEM</a><a style="background:#008080" href="/two">NEXTPAGE</a><a style="background:#804080" href="/three" target=_blank>NEWWINDOW</a>
+<button style="background:#606060" onclick="window.open('/popup','p','width=300,height=300')">SMALLPOPUP</button><a style="background:#a05010" href="/file.pdf">GETFILE</a>
 <script>if(location.pathname=='/')setTimeout(function(){window.open('/ad')},800)</script>"""
 
 
@@ -24,7 +29,7 @@ class Web(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         hits.append(self.path)
         pdf = self.path.endswith('.pdf')
-        body = b'%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF' if pdf else (PAGE % ('Page ' + self.path)).encode()
+        body = b'%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF' if pdf else PAGE.replace('BAND', BANDS.get(self.path, '000000')).replace('PATH', self.path).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/pdf' if pdf else 'text/html')
         self.send_header('Content-Length', str(len(body)))
@@ -75,6 +80,42 @@ def tap(pattern, wait=20):
     return bool(at)
 
 
+def colour(want, least=0.02):
+    """Middle of this colour on the screen, if it covers enough of it."""
+    raw = adb('exec-out', 'screencap', raw=True)
+    w, h = int.from_bytes(raw[0:4], 'little'), int.from_bytes(raw[4:8], 'little')
+    start, rgb = len(raw) - w * h * 4, bytes.fromhex(want)
+    hit = []
+    for y in range(0, h, 6):
+        for x in range(0, w, 12):
+            i = start + (y * w + x) * 4
+            if abs(raw[i] - rgb[0]) < 6 and abs(raw[i + 1] - rgb[1]) < 6 and abs(raw[i + 2] - rgb[2]) < 6:
+                hit.append((x, y))
+    if len(hit) < least * (h // 6) * (w // 12):
+        return None
+    ys = sorted(y for _, y in hit)
+    return w // 2, ys[len(ys) // 2]
+
+
+def shows(path, wait=20):
+    end = time.time() + wait
+    while time.time() < end:
+        if colour(BANDS[path]):
+            return True
+        time.sleep(1)
+    return False
+
+
+def press(name):
+    # The left part of the button: the words are in the middle.
+    at = colour(BUTTONS[name])
+    if at:
+        adb('shell', 'input', 'tap', str(at[0] // 3), str(at[1]))
+        time.sleep(3)
+    else:
+        print('      no button', name)
+
+
 def ok(name, good):
     print(('ok    ' if good else 'FAIL  ') + name, flush=True)
     shot(re.sub(r'\W+', '-', name.lower()))
@@ -109,7 +150,7 @@ if old:
     launch()
     ok('old version starts', front() == PKG)
     view(SITE + '/two')
-    ok('old version opens a page', bool(find('Page /two')))
+    ok('old version opens a page', shows('/two'))
     if tap('^Menu$') and not tap('(?i)^pin (this )?tab$', 5):
         adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     time.sleep(4)
@@ -129,41 +170,47 @@ if old:
 
 hits.clear()
 view(SITE + '/')
-ok('opens a page', bool(find('Page /$')))
+ok('opens a page', shows('/'))
 ok('no pop-up without a tap', '/ad' not in hits)
-tap('CALLTHEM')
+press('CALLTHEM')
 time.sleep(3)
 number = find('780.*555.*0100', 8)
 ok('call link opens the phone app with the number', 'dialer' in front() or bool(number))
 adb('shell', 'am', 'force-stop', 'com.google.android.dialer')
 adb('shell', 'monkey', '-p', PKG, '-c', 'android.intent.category.LAUNCHER', '1')
 time.sleep(3)
-tap('NEXTPAGE')
-ok('follows a link', bool(find('Page /two')))
+press('NEXTPAGE')
+ok('follows a link', shows('/two'))
 adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-ok('Back returns to the page', bool(find('Page /$')))
-tap('NEWWINDOW')
-ok('new-window link opens', bool(find('Page /three')))
+ok('Back returns to the page', shows('/'))
+press('NEWWINDOW')
+ok('new-window link opens', shows('/three'))
 adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-ok('Back from the new tab returns', bool(find('Page /$')))
-tap('SMALLPOPUP')
-ok('tapped pop-up opens', bool(find('Page /popup')))
+ok('Back from the new tab returns', shows('/'))
+press('SMALLPOPUP')
+ok('tapped pop-up opens', shows('/popup'))
 tap('^CLOSE$', 5)
-ok('closing the pop-up shows the page', bool(find('Page /$')))
-tap('GETFILE')
+ok('closing the pop-up shows the page', shows('/'))
+press('GETFILE')
 time.sleep(5)
 ok('file link downloads', '/file.pdf' in hits and front() == PKG)
 adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
 view('http://127.0.0.1:1/')
-ok('a dead address shows the error page', bool(find('(?i)try again')))
+ok('a dead address shows the error page', bool(find('(?i)^try again$')))
+tall = [int(b[3]) - int(b[1]) for n in nodes() if re.search('(?i)^try again$', n.get('content-desc') or '') for b in [re.findall(r'\d+', n.get('bounds'))]]
+ok('its buttons are a normal size', bool(tall) and max(tall) < 220)
 view(SITE + '/two')
-find('Page /two')
+shows('/two')
 adb('shell', 'am', 'force-stop', PKG)
 launch()
 ok('starts again after being closed', front() == PKG and bool(find('^Menu')))
 tap('^Menu')
 if tap('(?i)private tab', 8):
     ok('private tab opens', front() == PKG and bool(find('^Menu')))
+    tap('(?i)^(address and search bar|search, url|search or)')
+    adb('shell', 'input', 'text', SITE + '/three')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
+    ok('private tab loads a page', shows('/three'))
 else:
     ok('private tab opens', False)
 
