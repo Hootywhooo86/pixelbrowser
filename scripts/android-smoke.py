@@ -15,12 +15,12 @@ hits = []
 
 # Pages and their buttons are told apart by colour in a real screenshot: Android's
 # list of what's on screen (uiautomator) sometimes leaves out what's inside a page.
-BANDS = {'/': 'e01020', '/two': '10a040', '/three': '2040e0', '/popup': 'c010c0'}
+BANDS = {'/': 'e01020', '/two': '10a040', '/three': '2040e0', '/popup': 'c010c0', '/four': '00b0e0', '/five': '704000'}
 BUTTONS = {'CALLTHEM': '806000', 'NEXTPAGE': '008080', 'NEWWINDOW': '804080', 'SMALLPOPUP': '606060', 'GETFILE': 'a05010'}
 
-PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>Test page</title>
+PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>Test page PATH</title>
 <style>body{margin:0}h1{margin:0;padding:12px;color:#fff;background:#BAND}a,button{display:block;box-sizing:border-box;width:90%;height:56px;margin:12px 5%;font:20px/56px sans-serif;text-align:center;border:0;padding:0;color:#fff}</style>
-<h1>Page PATH</h1><a style="background:#806000" href="tel:7805550100">CALLTHEM</a><a style="background:#008080" href="/two">NEXTPAGE</a><a style="background:#804080" href="/three" target=_blank>NEWWINDOW</a>
+<h1>Page PATH</h1><a style="background:#806000" href="tel:7805550100">CALLTHEM</a><a style="background:#008080" href="NEXT">NEXTPAGE</a><a style="background:#804080" href="/three" target=_blank>NEWWINDOW</a>
 <button style="background:#606060" onclick="window.open('/popup','p','width=300,height=300')">SMALLPOPUP</button><a style="background:#a05010" href="/file.pdf">GETFILE</a>
 <script>if(location.pathname=='/')setTimeout(function(){window.open('/ad')},800)</script>"""
 
@@ -29,7 +29,7 @@ class Web(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         hits.append(self.path)
         pdf = self.path.endswith('.pdf')
-        body = b'%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF' if pdf else PAGE.replace('BAND', BANDS.get(self.path, '000000')).replace('PATH', self.path).encode()
+        body = b'%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF' if pdf else PAGE.replace('BAND', BANDS.get(self.path, '000000')).replace('PATH', self.path).replace('NEXT"', ('/five' if self.path == '/four' else '/two') + '"').encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/pdf' if pdf else 'text/html')
         self.send_header('Content-Length', str(len(body)))
@@ -116,6 +116,16 @@ def press(name):
         print('      no button', name)
 
 
+def hold(name):
+    at = colour(BUTTONS[name])
+    if at:
+        x, y = str(at[0] // 3), str(at[1])
+        adb('shell', 'input', 'swipe', x, y, x, y, '1200')
+        time.sleep(2)
+    else:
+        print('      no button', name)
+
+
 def ok(name, good):
     print(('ok    ' if good else 'FAIL  ') + name, flush=True)
     shot(re.sub(r'\W+', '-', name.lower()))
@@ -187,6 +197,12 @@ press('NEWWINDOW')
 ok('new-window link opens', shows('/three'))
 adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
 ok('Back from the new tab returns', shows('/'))
+hold('NEXTPAGE')
+ok('long-press on a link shows the menu', bool(find('^Open in background tab$', 8)) and bool(find('127.0.0.1.*/two', 3)))
+hits.clear()
+tap('^Open in background tab$', 3)
+time.sleep(3)
+ok('a background tab loads while this page stays', '/two' in hits and shows('/', 5))
 press('SMALLPOPUP')
 ok('tapped pop-up opens', shows('/popup'))
 tap('^CLOSE$', 5)
@@ -194,6 +210,8 @@ ok('closing the pop-up shows the page', shows('/'))
 press('GETFILE')
 time.sleep(5)
 ok('file link downloads', '/file.pdf' in hits and front() == PKG)
+ok("the file is in the phone's Downloads", 'file' in adb('shell', 'ls', '/sdcard/Download'))
+ok('a finished notification is shown', 'bit-downloads-done' in adb('shell', 'dumpsys', 'notification', '--noredact'))
 adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
 view('http://127.0.0.1:1/')
 ok('a dead address shows the error page', bool(find('(?i)^try again$')))
@@ -204,6 +222,23 @@ shows('/two')
 adb('shell', 'am', 'force-stop', PKG)
 launch()
 ok('starts again after being closed', front() == PKG and bool(find('^Menu')))
+view(SITE + '/four')
+shows('/four')
+press('NEXTPAGE')
+shows('/five')
+time.sleep(3)
+adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+time.sleep(3)
+adb('shell', 'am', 'force-stop', PKG)
+launch()
+tap('^Tabs')
+tap('^Test page /five', 10)
+ok('a tab comes back after a restart', shows('/five'))
+adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+ok('its Back button still knows the page before', shows('/four'))
+adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', 'pixelbrowser://search', PKG)
+ok('the widget address opens the search box', bool(find('^Address and search bar$', 10)))
+adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
 tap('^Menu')
 if tap('(?i)private tab', 8):
     ok('private tab opens', front() == PKG and bool(find('^Menu')))
