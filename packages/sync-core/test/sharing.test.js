@@ -52,7 +52,10 @@ test('two family members sync a shared collection through a server', async () =>
   assert.deepEqual(r2.changed, ['b1'])
   assert.equal(r2.records.b1.data.title, 'PBS Kids')
   // The server never sees the plain text.
-  assert.ok(![...store.values()].flat().some((r) => r.blob.includes('PBS')))
+  // (Whole words: three letters turn up in scrambled text by chance.)
+  const seen = [...store.values()].flat().flatMap((r) => [r.blob, Buffer.from(r.blob, 'base64').toString('latin1')])
+  assert.ok(seen.length > 0)
+  assert.ok(!seen.some((text) => text.includes('PBS Kids') || text.includes('pbskids.org')))
   // A passwords share with the same words lives on a different chain.
   const other = new ShareClient({ server: 'https://s', code, kind: 'passwords', deviceId: 'kid', fetch: fakeFetch })
   const r3 = await syncShare({ client: other, records: {}, deviceId: 'kid' })
