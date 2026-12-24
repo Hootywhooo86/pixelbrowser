@@ -28,10 +28,11 @@ class GeckoPage(private val context: Context, val private: Boolean) {
     fun all(): List<GeckoPage> = pages.toList()
     fun takeWindow(token: String): GeckoPage? = windows.remove(token)
     fun dropWindow(token: String) { windows.remove(token)?.close() }
-    fun saveAll() = all().forEach { it.saveNow() }
+    /** Android may end the app at any moment now: save what there is, then what the engine still has. */
+    fun saveAll() = all().forEach { it.saveNow(); it.hurry = true; it.askState() }
     fun pauseAll() = all().forEach { it.session.setActive(false) }
     fun closeAll() = all().forEach { it.close() }
-    fun forgetHistory() = all().forEach { if (it.session.isOpen) it.session.purgeHistory() }
+    fun forgetHistory() = all().forEach { it.state = null; if (it.session.isOpen) it.session.purgeHistory() }
 
     // Sites that sign you in for other sites, and need their own cookies there (SIGN_IN_HOSTS in App.js).
     private val SIGN_IN = Regex("(^|\\.)(google\\.[a-z.]+|youtube\\.com|gmail\\.com|googleusercontent\\.com|microsoftonline\\.com|live\\.com|microsoft\\.com|office\\.com|apple\\.com|icloud\\.com|amazon\\.[a-z.]+|facebook\\.com|instagram\\.com|github\\.com|okta\\.com|auth0\\.com|goshippo\\.com|claude\\.ai|anthropic\\.com)$", RegexOption.IGNORE_CASE)
@@ -64,6 +65,7 @@ class GeckoPage(private val context: Context, val private: Boolean) {
   private val early = ArrayList<String>() // scripts for a page that isn't there yet
   private var state: GeckoSession.SessionState? = null
   private var saving = false
+  private var hurry = false // save the next state at once
   private var gone = false
   private val granted = ArrayList<ContentPermission>() // answers that end with the page
 
@@ -127,10 +129,15 @@ class GeckoPage(private val context: Context, val private: Boolean) {
     try { if (session.isOpen) session.close() } catch (e: Throwable) {}
   }
 
+  /** The engine tells its history only now and then, unless it's asked. */
+  private fun askState() { if (!private && !gone && session.isOpen) session.flushSessionState() }
+
   fun saveNow() {
     val s = state ?: return
-    if (private || key.isEmpty() || gone || !url.startsWith("http")) return
-    BitTabs.saveText(context, key, JSONObject().put("url", url).put("state", s.toString()).toString())
+    if (private || key.isEmpty() || gone) return
+    // The address this history was at, which may be a page behind `url`.
+    val at = try { s[s.currentIndex].uri } catch (e: Throwable) { return }
+    if (at.startsWith("http")) BitTabs.saveText(context, key, JSONObject().put("url", at).put("state", s.toString()).toString())
   }
 
   // ---------- messages from the page ----------
@@ -250,10 +257,12 @@ class GeckoPage(private val context: Context, val private: Boolean) {
     override fun onPageStop(s: GeckoSession, ok: Boolean) {
       loading = false
       if (ok && url.isNotEmpty()) finished() else emit("onLoadProgress", mapOf("progress" to 1.0, "url" to url))
+      askState()
     }
 
     override fun onSessionStateChange(s: GeckoSession, next: GeckoSession.SessionState) {
       state = next
+      if (hurry) { hurry = false; saveNow(); return }
       if (saving) return
       saving = true
       GeckoEngine.later(1_500) { saving = false; saveNow() }

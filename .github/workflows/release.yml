@@ -133,6 +133,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { abi: arm64-v8a, tasks: assembleRelease bundleRelease, artifact: android }
@@ -173,7 +174,8 @@ jobs:
           PIXEL_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
           PIXEL_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
           PIXEL_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
-        run: ./gradlew ${{ matrix.tasks }} --no-daemon
+        # The download servers sometimes fail for a moment.
+        run: ./gradlew ${{ matrix.tasks }} --no-daemon || { sleep 60; ./gradlew ${{ matrix.tasks }} --no-daemon; }
 
       - name: Name the files
         run: |
