@@ -1,0 +1,26 @@
+// The Dungeon look in the real App.js: floors on the home page and loot boxes.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const path = require('path')
+const { start } = require('./harness.cjs')
+const src = (f) => require(path.join(__dirname, '../../src', f))
+
+test.after(() => setTimeout(() => process.exit(), 50))
+
+test('a new floor comes with a box, opened over the page and put away again', async () => {
+  src('theme.js').applyThemeToC({ id: 'dungeon' })
+  const app = await start()
+  assert.match(app.text(), /Quest board/)
+  await app.act(async () => { app.store.update((s) => (s.xp = { ...s.xp, total: 40 })) })
+  await app.act(async () => { src('xp.js').grantXp(20, { id: 'pin2', xp: 20 }) })
+  await app.flush()
+  assert.match(app.text(), /Quest complete/)
+  await app.press('Open the box')
+  assert.match(app.text(), /20 XP/)
+  await app.press('Take it')
+  assert.match(app.text(), /Open the box/, 'the floor has its own box')
+  await app.press('Open the box')
+  assert.match(app.text(), /Glowing mushrooms/)
+  await app.press('Take it')
+  assert.doesNotMatch(app.text(), /Take it|Open the box/)
+})

@@ -220,6 +220,8 @@ shot('homepage-moving')
 adb('shell', 'settings', 'put', 'global', 'transition_animation_scale', '0')
 time.sleep(2)
 ok('starts', alive and front() == PKG and bool(find('^Menu')))
+if PKG.endswith('.test'):
+    ok('the test build starts in the Dungeon', bool(find('^Floor 1$', 10)))
 if old:
     kept = find('Tabs, [2-9]', 2) or (tap('^Tabs') and find('Test page|127.0.0.1', 8))
     ok('keeps the pinned tab from before the update', bool(kept))

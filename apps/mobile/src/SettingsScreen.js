@@ -1493,7 +1493,7 @@ async function openAutofillSettings() {
   if (Platform.OS !== 'android') return Linking.openSettings()
   try {
     // Android's "Autofill service" picker, pre-selecting nothing.
-    await Linking.sendIntent('android.settings.REQUEST_SET_AUTOFILL_SERVICE', [{ key: 'android.intent.extra.PACKAGE_NAME', value: 'com.pixelbrowser.app' }])
+    await Linking.sendIntent('android.settings.REQUEST_SET_AUTOFILL_SERVICE', [{ key: 'android.intent.extra.PACKAGE_NAME', value: Constants.expoConfig?.android?.package || 'com.pixelbrowser.app' }])
   } catch {
     try {
       await Linking.sendIntent('android.settings.SETTINGS')
