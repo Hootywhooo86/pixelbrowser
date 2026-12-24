@@ -46,7 +46,7 @@ A browser with two jobs:
 ```
 src/
   engine/      # The actual web renderer. Platform call comes first:
-               # mobile via WKWebView / Android WebView to match the
+               # mobile via WKWebView / GeckoView (Android) to match the
                # 128bit family, or a Chromium-based desktop shell.
                # Daniel picks the platform; Carlos picks the engine.
   tabs/        # Pixel tab bar: tab CRUD, grouping, session restore,

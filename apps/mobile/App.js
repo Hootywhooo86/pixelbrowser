@@ -1,5 +1,5 @@
 // Bit Browser for iPhone and Android.
-// Real web engine (WKWebView / Android WebView) inside the pixel shell, with
+// Real web engine (WKWebView / Firefox's GeckoView) inside the pixel shell, with
 // the same Comet-style AI and encrypted sync as the desktop app.
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -545,7 +545,7 @@ function Browser() {
     if (!tab.private) emit('tab.opened')
     else if (!privateJarSupported && !warnedPrivate) {
       warnedPrivate = true
-      Alert.alert('Private tab', "This phone's Android WebView is too old to give private tabs their own sign-ins, so they share sign-ins with your normal tabs. They still don't save history. Updating Android System WebView (Play Store) fixes this.")
+      Alert.alert('Private tab', "This build can't give private tabs their own sign-ins, so they share sign-ins with your normal tabs. They still don't save history. Updating Android System WebView (Play Store) fixes this.")
     }
     play('tab')
     return tab.id

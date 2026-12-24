@@ -127,9 +127,18 @@ jobs:
             apps/desktop/dist/*.blockmap
           if-no-files-found: ignore
 
+  # The engine is about 90 MB for each kind of processor, so each gets its own
+  # build: arm64 for phones, x86_64 only for the virtual phone that checks it.
   android:
     needs: test
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { abi: arm64-v8a, tasks: assembleRelease bundleRelease, artifact: android }
+          - { abi: x86_64, tasks: assembleRelease, artifact: android-check }
+    env:
+      BIT_ANDROID_ABI: ${{ matrix.abi }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -164,18 +173,18 @@ jobs:
           PIXEL_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
           PIXEL_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
           PIXEL_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease bundleRelease --no-daemon
+        run: ./gradlew ${{ matrix.tasks }} --no-daemon
 
       - name: Name the files
         run: |
           VERSION=$(node -p "require('./apps/mobile/app.json').expo.version")
           mkdir -p out
           cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk "out/BitBrowser-$VERSION-android.apk"
-          cp apps/mobile/android/app/build/outputs/bundle/release/app-release.aab "out/BitBrowser-$VERSION-android.aab"
+          if [ "$BIT_ANDROID_ABI" = arm64-v8a ]; then cp apps/mobile/android/app/build/outputs/bundle/release/app-release.aab "out/BitBrowser-$VERSION-android.aab"; fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: android
+          name: ${{ matrix.artifact }}
           path: out/*
 
   android-smoke:

@@ -1,7 +1,6 @@
 // Tor mode: send all browsing through Tor using the Orbot app.
 //
-// Android WebView can route requests through a proxy, but only for the whole
-// app (every tab), not one tab, so Tor mode covers normal and private tabs
+// The engine sends every tab through the same proxy, so Tor mode covers normal and private tabs
 // while it's on. Orbot (the Tor Project's app) runs Tor and listens on
 // 127.0.0.1:9050 (SOCKS) and 127.0.0.1:8118 (HTTP). There's no fallback to a
 // direct connection: if Tor stops, pages fail to load instead of leaking.
@@ -25,7 +24,7 @@ const HTTP = 8118
 export function torSupport() {
   if (Platform.OS !== 'android') return { ok: false, why: 'Tor mode needs Android. On iPhone, use the Orbot app’s VPN mode instead.' }
   if (!native?.proxySupported) return { ok: false, why: 'This build of Bit Browser has no Tor support.' }
-  if (!native.proxySupported()) return { ok: false, why: "This phone's Android System WebView is too old for Tor mode. Update it from the Play Store." }
+  if (!native.proxySupported()) return { ok: false, why: "Tor mode doesn't work on this phone." }
   return { ok: true, orbot: !!native.orbotInstalled?.() }
 }
 

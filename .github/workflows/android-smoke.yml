@@ -1,13 +1,10 @@
 # Installs an APK over the last release on a real Android system and uses it
 # (scripts/android-smoke.py). release.yml runs this before publishing.
-# Changing the check itself reruns it with the APK from the last build.
+# test-build.yml runs the same check on every change.
 name: Android check
 
 on:
   workflow_call:
-  push:
-    branches-ignore: [main]
-    paths: ['scripts/android-smoke.py', '.github/workflows/android-smoke.yml']
 
 permissions:
   contents: read
@@ -16,7 +13,7 @@ permissions:
 jobs:
   phone:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
@@ -24,11 +21,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Get the new APK
         run: |
-          RUN=$GITHUB_RUN_ID
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            RUN=$(gh api "repos/$GH_REPO/actions/artifacts?name=android&per_page=50" -q "[.artifacts[]|select(.workflow_run.head_branch==\"$GITHUB_REF_NAME\" and (.expired|not))][0].workflow_run.id")
-          fi
-          gh run download "$RUN" --name android --dir new && ls new
+          # The virtual phone is x86_64; the APK people get is arm64.
+          gh run download "$GITHUB_RUN_ID" --name android-check --dir new && ls new
       - name: Get the last release
         run: gh release download --pattern '*-android.apk' --dir old || true
       - name: Let the emulator use hardware acceleration

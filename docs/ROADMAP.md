@@ -7,7 +7,7 @@ on desktop and phone, with everything synced between your devices.
 
 | Area | Desktop (Win/Mac/Linux) | Phone (iOS/Android) |
 |---|---|---|
-| Engine | Chromium via Electron | WKWebView / Android WebView via Expo |
+| Engine | Chromium via Electron | WKWebView (iPhone) / GeckoView (Android) via Expo |
 | Pixel shell, tabs, private tabs | ✅ | ✅ |
 | Chrome extensions | ✅ Chrome Web Store | ❌ (see below) |
 | Ad and tracker blocking (Bit Shields) | ✅ uBlock/EasyList lists, YouTube | ✅ native blocking on Android, page-level on iPhone |

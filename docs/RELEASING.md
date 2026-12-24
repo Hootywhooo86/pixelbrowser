@@ -44,6 +44,7 @@ Build locally:
   off in Settings → Updates.
 - **Android from GitHub (APK):** the app shows "Bit Browser X is out → GET IT",
   which opens the new APK. Android then asks the user to install it.
+  Each build is for one kind of processor (`BIT_ANDROID_ABI`, normally `arm64-v8a`), because the engine is about 90 MB for each. Publish only one APK: the app offers the first one it finds.
 - **Android from Google Play:** Play updates the app. Upload the `.aab`.
 
 The update check only asks GitHub for the newest version number.

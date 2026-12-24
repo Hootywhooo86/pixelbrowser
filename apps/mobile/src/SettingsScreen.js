@@ -22,6 +22,7 @@ import { VoiceButton } from './voice'
 import PixelIcon from './PixelIcon'
 import { SearchSuggestionsRow } from './AddressSuggestions'
 import { C, levelWord, setTheme, themeId, px, sys } from './theme'
+import { hasGecko } from './GeckoWebView'
 import { DARK_CHOICES, darkSitesSupported } from './dark-sites'
 import { phoneFolderSupported } from './phone-downloads'
 import { THEMES, SWATCHES, themeColors } from './themes'
@@ -1130,7 +1131,7 @@ function AppearancePage() {
           <Text style={st.muted}>If a site looks wrong, turn it off just there: Menu, This site.</Text>
         </View>
       ) : (
-        <Text style={st.muted}>{Platform.OS === 'android' ? 'This needs Android 10 or later and an up-to-date Android System WebView. Sites with their own dark version still use it when your phone is in dark mode.' : 'Not on iPhone yet. Sites with their own dark version use it when your phone is in dark mode.'}</Text>
+        <Text style={st.muted}>{Platform.OS === 'android' ? 'Not in this build of Bit Browser. Sites with their own dark version still use it when your phone is in dark mode.' : 'Not on iPhone yet. Sites with their own dark version use it when your phone is in dark mode.'}</Text>
       )}
 
       <PHeader>Tab cards</PHeader>
@@ -1638,6 +1639,7 @@ const LICENSES = [
   ['React Native', 'MIT'],
   ['Expo', 'MIT'],
   ['react-native-webview', 'MIT'],
+  ...(hasGecko ? [['GeckoView, the Firefox engine by Mozilla. Source: searchfox.org/mozilla-release', 'Mozilla Public License 2.0']] : []),
   ['@noble/ciphers, @noble/hashes, @scure/bip39', 'MIT'],
   ['Anthropic SDK', 'MIT'],
 ]
