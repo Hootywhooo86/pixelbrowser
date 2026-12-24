@@ -18,7 +18,7 @@ import { useWorld } from './pixel/useWorld'
 import MyWorldScreen from './MyWorldScreen'
 import SiteIcon, { hostOf } from './pixel/SiteIcon'
 import PixelIcon from './PixelIcon'
-import { C, px, sys } from './theme'
+import { C, isDungeon, levelWord, px, sys } from './theme'
 
 export const NEW_TAB_URL = 'bit://newtab'
 
@@ -160,10 +160,10 @@ export default function NewTabPage({ onSearch, onSubmit, onOpen, pinnedTabs = []
               </View>
             </View>
             <View style={st.statLine} />
-            <Pressable style={st.level} onPress={() => setWorldOpen(true)} accessibilityRole="button" accessibilityLabel={`Level ${xp.level}${streak ? `, ${streak} day streak` : ''}. Open my world`}>
-              <Text style={[st.big, { color: C.orangeText }]} numberOfLines={1}>Level {xp.level}</Text>
+            <Pressable style={st.level} onPress={() => setWorldOpen(true)} accessibilityRole="button" accessibilityLabel={`${levelWord()} ${xp.level}${streak ? `, ${streak} day streak` : ''}. Open my ${isDungeon() ? 'dungeon' : 'world'}`}>
+              <Text style={[st.big, { color: C.orangeText }]} numberOfLines={1}>{levelWord()} {xp.level}</Text>
               <PProgress value={xp.pct} segments={10} color={C.orange} style={{ marginTop: 5 }} />
-              <Text style={[st.small, { marginTop: 3 }]} numberOfLines={1}>See my world</Text>
+              <Text style={[st.small, { marginTop: 3 }]} numberOfLines={1}>{isDungeon() ? 'See my dungeon' : 'See my world'}</Text>
             </Pressable>
           </PixelFrame>
         )}
@@ -174,7 +174,7 @@ export default function NewTabPage({ onSearch, onSubmit, onOpen, pinnedTabs = []
 
         {quests?.length > 0 && !isPrivate && (
           <>
-            <PHeader>This week's quests</PHeader>
+            <PHeader>{isDungeon() ? 'Quest board' : "This week's quests"}</PHeader>
             <PixelFrame variant="panel" style={st.list}>
               {quests.slice(0, 3).map((q, i) => (
                 <View key={q.id} style={[st.quest, i > 0 && st.line]}>

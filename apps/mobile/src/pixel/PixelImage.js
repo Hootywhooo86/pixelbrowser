@@ -3,7 +3,10 @@
 // screen's density and lays it out at exactly that many device pixels, so one
 // art pixel is always a whole number of screen pixels.
 import { Image, PixelRatio } from 'react-native'
-import { SPRITES } from './sprites'
+import { SPRITES as BASE } from './sprites'
+import { DUNGEON_SPRITES } from './dungeon-sprites'
+
+const SPRITES = { ...BASE, ...DUNGEON_SPRITES }
 
 /** Which exported scale to use for `unit` dp per art pixel, on this screen. */
 export function artScale(files, unit = 1, dpr = PixelRatio.get()) {

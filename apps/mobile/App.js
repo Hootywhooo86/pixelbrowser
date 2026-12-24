@@ -47,8 +47,9 @@ import SettingsScreen from './src/SettingsScreen'
 import TabsScreen from './src/TabsScreen'
 import DownloadsScreen from './src/DownloadsScreen'
 import { PButton } from './src/ui'
-import { C, PIXEL_FONTS, isLightTheme, px } from './src/theme'
+import { C, PIXEL_FONTS, isDungeon, isLightTheme, px } from './src/theme'
 import { AddressBar, Banner, BottomBar, ErrorPage, LoadingPage, MenuSheet, ProgressBar } from './src/ui2'
+import LootCard from './src/ui2/LootCard'
 import { FullPage } from './src/ScreenFrame'
 import PixelIcon from './src/PixelIcon'
 import { award, onXpEvent } from './src/xp'
@@ -419,6 +420,7 @@ function Browser() {
       .then((r) => r?.newlyBreached?.length && Alert.alert('Password alert', `${r.newlyBreached.length} saved password(s) showed up in a data breach. Open Settings → Passwords and autofill → Password check.`))
       .catch(() => {})
     return onXpEvent(({ levelUp, level, newBadges, unlocked }) => {
+      if (isDungeon()) return // LootCard announces it
       if (levelUp) toast(unlocked ? `Level ${level}! New in your world: ${unlocked.name}` : `Level up! You're level ${level}.`)
       else if (newBadges?.length) toast(`Badge unlocked: ${newBadges.map((b) => b.name || b.label || b.id || b).join(', ')}`)
     })
@@ -1885,6 +1887,7 @@ function Browser() {
             onSaveRoutine={(d) => d && (setRoutineDraft(d), setTool('routines'))}
           />
         )}
+        <LootCard hidden={fullscreen || pip || locked || kids.locked || (aiOpen && !wide)} style={{ bottom: 8 }} />
       </View>
       {aiEnabled && wide && aiOpen && !fullscreen && (
         <View style={st.side}>

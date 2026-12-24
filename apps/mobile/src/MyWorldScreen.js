@@ -15,16 +15,17 @@ import { Dialog } from './ScreenFrame'
 import PixelFrame, { U } from './pixel/PixelFrame'
 import PixelIcon from './PixelIcon'
 import Scene from './pixel/Scene'
-import { artUnit } from './pixel/PixelImage'
+import PixelImage, { artUnit } from './pixel/PixelImage'
 import { SCENE_SIZE } from './pixel/sprites'
 import { CELLS } from './pixel/world-cells'
 import { Cell } from './pixel/WorldParts'
 import { setWorld, showItem, useWorld } from './pixel/useWorld'
-import { C, px, sys } from './theme'
+import { C, isDungeon, levelWord, px, sys } from './theme'
+import { DUNGEON_ITEMS, TOP_FLOOR, isOwned, nextDungeonItem } from './dungeon-core'
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-US')
 const NAMES = { dawn: 'Dawn', day: 'Daytime', dusk: 'Dusk', night: 'Night' }
-const levelOfItem = (i) => i.stages[0][0]
+const levelOfItem = (i) => i.level ?? i.stages?.[0][0] ?? 0
 
 export default function MyWorldScreen({ visible, onClose }) {
   return (
@@ -42,51 +43,57 @@ function MyWorld({ onClose }) {
   const [onScreen, setOnScreen] = useState(true)
   const [sharing, setSharing] = useState(false)
   const xp = progressOf(xpTotal)
-  const next = nextUnlock(level)
-  const all = [...ITEMS].sort((a, b) => levelOfItem(a) - levelOfItem(b))
-  const mine = all.filter((i) => isUnlocked(i, level, badges))
-  const locked = all.filter((i) => !isUnlocked(i, level, badges))
+  const dungeon = isDungeon()
+  const next = dungeon ? nextDungeonItem(level) : nextUnlock(level)
+  const owned = dungeon ? isOwned : isUnlocked
+  const all = [...(dungeon ? DUNGEON_ITEMS : ITEMS)].sort((a, b) => levelOfItem(a) - levelOfItem(b))
+  const mine = all.filter((i) => owned(i, level, badges))
+  const locked = all.filter((i) => !owned(i, level, badges))
   const cols = width >= 700 ? 6 : 3
 
   return (
     <View style={[st.wrap, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-      <ScreenHead title="My world" onBack={onClose} />
+      <ScreenHead title={dungeon ? 'My dungeon' : 'My world'} onBack={onClose} />
       <ScrollView contentContainerStyle={{ paddingBottom: 48 }} scrollEventThrottle={200} onScroll={(e) => setOnScreen(e.nativeEvent.contentOffset.y < 360)}>
         <Lake width={width} height={height} time={time} world={world} animate={onScreen && !sharing} />
         <View style={st.body}>
-          <Text style={st.hint}>Drag the picture to look around. {NAMES[time]}, {world.season}. {weatherName(world.weather)}.</Text>
+          <Text style={st.hint}>Drag the picture to look around. {dungeon ? 'No weather down here, only drips.' : `${NAMES[time]}, ${world.season}. ${weatherName(world.weather)}.`}</Text>
 
           <PixelFrame variant="panel" style={st.panel}>
             <View style={st.levelRow}>
-              <Text style={[st.big, { color: C.orangeText, flex: 1 }]} numberOfLines={1}>Level {level}</Text>
-              <Text style={st.small} numberOfLines={1}>{fmt(xp.needed - xp.into)} XP to level {level + 1}</Text>
+              <Text style={[st.big, { color: C.orangeText, flex: 1 }]} numberOfLines={1}>{levelWord()} {level}</Text>
+              <Text style={st.small} numberOfLines={1}>{fmt(xp.needed - xp.into)} XP to {levelWord().toLowerCase()} {level + 1}</Text>
             </View>
             <PProgress value={xp.pct} segments={20} color={C.orange} />
             {next ? (
               <View style={st.nextRow}>
-                <Thumb cell={next.cell} />
+                <Thumb cell={next.cell} pic={dungeon && next.id} />
                 <View style={{ flex: 1 }}>
-                  <Text style={st.small}>Next, at level {next.level}</Text>
+                  <Text style={st.small}>Next, {dungeon ? 'on floor' : 'at level'} {next.level}</Text>
                   <Text style={st.title} numberOfLines={2}>{next.name}</Text>
                 </View>
               </View>
             ) : (
-              <Text style={st.title}>Your world is complete. Everything up to level {TOP_LEVEL} is here.</Text>
+              <Text style={st.title}>{dungeon ? `Your dungeon is full. Everything down to floor ${TOP_FLOOR} is here.` : `Your world is complete. Everything up to level ${TOP_LEVEL} is here.`}</Text>
             )}
           </PixelFrame>
 
           <PButton hot icon="share" label="Share picture" onPress={() => setSharing(true)} style={{ marginTop: 12 }} />
 
+          {dungeon ? null : (
+            <>
           <PHeader>Weather and seasons</PHeader>
           <PixelFrame variant="panel" style={st.list}>
             <Row title="Weather" sub="Made up from today's date. Your location is never used." value={settings.weather} onChange={(v) => setWorld({ weather: v })} />
             <Row line title="Seasons" sub="Spring blossom, autumn leaves and winter snow" value={settings.seasons} onChange={(v) => setWorld({ seasons: v })} />
             <Row line title="Southern hemisphere" sub="Winter starts in June" value={settings.south} disabled={!settings.seasons} onChange={(v) => setWorld({ south: v })} />
           </PixelFrame>
+            </>
+          )}
 
           {mine.length > 0 && (
             <>
-              <PHeader>In your world</PHeader>
+              <PHeader>{dungeon ? 'In your dungeon' : 'In your world'}</PHeader>
               <Text style={st.help}>Tap something to hide it or bring it back.</Text>
               <View style={st.grid}>
                 {mine.map((i) => (
@@ -128,7 +135,7 @@ function Lake({ width, height, time, world, animate }) {
     return () => clearTimeout(t)
   }, [start])
   return (
-    <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentOffset={{ x: start, y: 0 }} overScrollMode="never" bounces={false} style={{ height: h, flexGrow: 0 }} accessible accessibilityLabel="A larger view of your world">
+    <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentOffset={{ x: start, y: 0 }} overScrollMode="never" bounces={false} style={{ height: h, flexGrow: 0 }} accessible accessibilityLabel={`A larger view of your ${isDungeon() ? 'dungeon' : 'world'}`}>
       <Scene time={time} width={w} height={h} cut={cut} unit={unit} world={world} animate={animate} />
     </ScrollView>
   )
@@ -150,7 +157,8 @@ function Row({ title, sub, value, onChange, disabled, line }) {
 const EXTRAS = { pole: ['flags', -4, 3], windmill: ['blades1', -9, -10] }
 
 /** One thing on its own, in the biggest whole pixels that fit. */
-function Thumb({ cell, box = 72, tint }) {
+function Thumb({ cell, pic, box = 72, tint }) {
+  if (pic) return <View style={{ width: box, height: box, alignItems: 'center', justifyContent: 'center' }}><PixelImage name={`dungeon/${pic}`} unit={1.5} tint={tint} /></View>
   const [, , w, h] = CELLS[cell]
   const [extra, ex = 0, ey = 0] = EXTRAS[cell] || []
   const [ew, eh] = extra ? CELLS[extra].slice(2) : [0, 0]
@@ -172,13 +180,14 @@ function Thumb({ cell, box = 72, tint }) {
 }
 
 function Item({ item, level = 1, badges = 0, shown, locked, cols }) {
-  const cell = locked ? item.stages[0][1] : itemsFor({ level, badges }).find((i) => i.id === item.id).cell
-  const need = item.badges ? 'First badge' : `Level ${levelOfItem(item)}`
+  const pic = isDungeon() && item.id
+  const cell = pic ? null : locked ? item.stages[0][1] : itemsFor({ level, badges }).find((i) => i.id === item.id).cell
+  const need = item.badges ? 'First badge' : `${levelWord()} ${levelOfItem(item)}`
   const body = (pressed) => (
     <>
       <PixelFrame variant={locked || !shown ? 'input' : 'card'} pressed={!!pressed} style={st.itemFrame}>
         <View style={!locked && !shown && { opacity: 0.35 }}>
-          <Thumb cell={cell} tint={locked ? C.edge : undefined} />
+          <Thumb cell={cell} pic={pic} tint={locked ? C.edge : undefined} />
         </View>
         {locked ? null : <View style={st.mark}><PixelIcon name={shown ? 'check' : 'hide'} size={24} /></View>}
       </PixelFrame>
@@ -187,7 +196,7 @@ function Item({ item, level = 1, badges = 0, shown, locked, cols }) {
     </>
   )
   const box = [st.item, { width: `${100 / cols}%` }]
-  if (locked) return <View style={box} accessible accessibilityLabel={`${item.name}, ${item.badges ? 'comes with your first badge' : `unlocks at level ${levelOfItem(item)}`}`}>{body()}</View>
+  if (locked) return <View style={box} accessible accessibilityLabel={`${item.name}, ${item.badges ? 'comes with your first badge' : `unlocks at ${levelWord().toLowerCase()} ${levelOfItem(item)}`}`}>{body()}</View>
   return (
     <Pressable style={box} onPress={() => showItem(item.id, !shown)} accessibilityRole="switch" accessibilityState={{ checked: shown }} accessibilityLabel={`Show ${item.name}`}>
       {({ pressed }) => body(pressed)}
@@ -210,7 +219,7 @@ function ShareDialog({ visible, onClose, width, height, time, world }) {
     try {
       if (!(await Sharing.isAvailableAsync())) throw new Error("Sharing isn't available on this device.")
       uri = await captureRef(shot.current, { format: 'png', result: 'tmpfile', fileName: 'my-bit-world' })
-      await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: 'Share my world' })
+      await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: isDungeon() ? 'Share my dungeon' : 'Share my world' })
       onClose()
     } catch (e) {
       Alert.alert("Couldn't share the picture", e?.message || 'Try again.')
@@ -221,7 +230,7 @@ function ShareDialog({ visible, onClose, width, height, time, world }) {
   }
   return (
     <Dialog visible={visible} onClose={onClose} title="Share picture">
-      <View ref={shot} collapsable={false} style={{ width: SCENE_SIZE.w * u, height: SCENE_SIZE.h * u, alignSelf: 'center', backgroundColor: '#0f0d1f' }}>
+      <View ref={shot} collapsable={false} style={{ width: SCENE_SIZE.w * u, height: SCENE_SIZE.h * u, alignSelf: 'center', backgroundColor: C.bg }}>
         <Scene time={time} width={SCENE_SIZE.w * u} height={SCENE_SIZE.h * u} unit={u} world={world} bitter="happy" animate={false} />
       </View>
       <Text style={st.small}>Just this picture is shared. It has no name, level or browsing details in it.</Text>

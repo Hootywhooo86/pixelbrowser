@@ -16,7 +16,7 @@ import SiteIcon from './pixel/SiteIcon'
 import { timeOfDay } from './pixel/Scene'
 import PixelIcon from './PixelIcon'
 import Mascot from './Mascot'
-import { C, px, sys } from './theme'
+import { C, isDungeon, px, sys } from './theme'
 
 const hostOf = (url) => {
   try {
@@ -418,7 +418,7 @@ const TabCard = memo(function TabCard({ tab, width, list, skin, active, thumb, g
   const picture = thumb ? (
     <Image source={{ uri: thumb }} style={st.thumb} resizeMode="cover" />
   ) : home && !tab.private ? (
-    <PixelImage name={`thumb/${timeOfDay()}`} unit={1} />
+    <PixelImage name={isDungeon() ? 'dungeon/thumb' : `thumb/${timeOfDay()}`} unit={1} />
   ) : (
     <PixelIcon name={tab.private ? 'private' : 'globe'} size={64} />
   )

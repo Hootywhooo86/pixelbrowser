@@ -21,7 +21,7 @@ export function track(kind, n = 1) {
   const { quests, completed } = progress(s.quests, kind, n, isoWeek())
   if (JSON.stringify(quests) !== JSON.stringify(s.quests)) update((st) => (st.quests = quests))
   for (const q of completed) {
-    grantXp(q.xp, `quest:${q.id}`)
+    grantXp(q.xp, q)
     emit('quest.completed', { quest: q.id, xp: q.xp })
   }
   return completed

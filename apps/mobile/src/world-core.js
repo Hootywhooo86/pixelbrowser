@@ -4,6 +4,7 @@
 // the date alone, never from where you are and never from the internet.
 
 import { BADGES } from './xp-core.js'
+import { DUNGEON_ITEMS } from './dungeon-core.js'
 
 /** Level 30 finishes the world. */
 export const TOP_LEVEL = 30
@@ -85,7 +86,7 @@ const bool = (v, d) => (typeof v === 'boolean' ? v : d)
 export function worldSettings(saved) {
   const s = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}
   const hidden = {}
-  if (s.hidden && typeof s.hidden === 'object') for (const i of ITEMS) if (s.hidden[i.id] === true) hidden[i.id] = true
+  if (s.hidden && typeof s.hidden === 'object') for (const i of [...ITEMS, ...DUNGEON_ITEMS]) if (s.hidden[i.id] === true) hidden[i.id] = true
   return { seasons: bool(s.seasons, true), weather: bool(s.weather, true), south: bool(s.south, false), hidden }
 }
 

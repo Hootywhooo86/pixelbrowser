@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { AppState } from 'react-native'
 import { useStore, update } from '../store'
 import { useSlice } from '../select'
+import { isDungeon } from '../theme'
+import { dungeonItemsFor } from '../dungeon-core'
 import { levelOf } from '../xp-core'
 import { badgeCount, timeOfDay, worldFor, worldSettings } from '../world-core'
 
@@ -36,7 +38,7 @@ export function useWorld({ calm = false, on = true } = {}) {
   const level = useStore((s) => (calm ? 1 : levelOf(s?.xp?.total)))
   const badges = useStore((s) => (calm ? 0 : badgeCount(s?.xp)))
   const settings = useMemo(() => worldSettings(saved), [saved])
-  const world = useMemo(() => worldFor({ level, badges, settings, date: new Date(hour), calm }), [hour, calm, level, badges, settings])
+  const world = useMemo(() => ({ ...worldFor({ level, badges, settings, date: new Date(hour), calm }), dungeon: calm || !isDungeon() ? [] : dungeonItemsFor({ level, badges, hidden: settings.hidden }) }), [hour, calm, level, badges, settings])
   return { time: timeOfDay(new Date(hour).getHours()), world, level, badges, settings }
 }
 

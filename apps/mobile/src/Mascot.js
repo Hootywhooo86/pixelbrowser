@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import PixelImage from './pixel/PixelImage'
 import { useCanAnimate } from './pixel/motion'
+import { isDungeon } from './theme'
 
 const FRAMES = {
   idle: ['idle', 'blink'],
@@ -38,5 +39,6 @@ export default function Mascot({ state = 'idle', size = 32, style, paused = fals
     return () => clearTimeout(t)
   }, [state, moving])
   const set = size <= 48 ? 'b32' : 'b64'
-  return <PixelImage name={`${set}/${frames[i] || frames[0]}`} unit={size > 96 ? 2 : 1} style={style} accessibilityLabel={WORDS[state] || 'Bitter'} />
+  const face = frames[i] || frames[0]
+  return <PixelImage name={isDungeon() ? `dungeon/${set}-${face}` : `${set}/${face}`} unit={size > 96 ? 2 : 1} style={style} accessibilityLabel={WORDS[state] || 'Bitter'} />
 }

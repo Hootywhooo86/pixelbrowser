@@ -1,5 +1,6 @@
 // Pixel design tokens. C starts as the Bit theme; index.js swaps in the
 // saved theme (src/themes.js) before any screen builds its styles.
+import Constants from 'expo-constants'
 import { themeColors } from './themes'
 
 /**
@@ -42,12 +43,24 @@ export function px(size, lineScale = 1.1) {
 export const sys = (fontSize, lineHeight = Math.round(fontSize * 1.35), fontWeight = '400') => ({ fontSize, lineHeight, fontWeight, includeFontPadding: false })
 
 let light = false
+let theme = 'bit'
+
+/** What a phone that never chose a theme starts with: the test build shows off the Dungeon. */
+export const FIRST_THEME = Constants.expoConfig?.extra?.testBuild ? 'dungeon' : 'bit'
+
+/** The Dungeon look has its own scene, Bitter and words. Fixed while the app runs: a new theme reloads it. */
+export const isDungeon = () => theme === 'dungeon'
+/** The theme on screen: a phone that never chose one may start with another than 'bit'. */
+export const themeId = () => theme
+/** "Level" in most looks, "Floor" in the Dungeon. */
+export const levelWord = () => (isDungeon() ? 'Floor' : 'Level')
 
 /** Copy a saved theme choice { id, custom } into C. Call before styles are built. */
 export function applyThemeToC(choice) {
   const t = themeColors(choice)
   Object.assign(C, t.colors)
   light = t.light
+  theme = choice?.id || 'bit'
 }
 
 /** True when the current theme has a light background (use a dark status bar). */

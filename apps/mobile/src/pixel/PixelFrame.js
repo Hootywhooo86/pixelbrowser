@@ -4,7 +4,7 @@
 // every screen, and it needs no image files.
 import { memo } from 'react'
 import { PixelRatio, StyleSheet, View } from 'react-native'
-import { C } from '../theme'
+import { C, isDungeon } from '../theme'
 import { RAMPS } from '../themes'
 
 /** One frame pixel: 2dp, rounded to whole device pixels. */
@@ -14,7 +14,8 @@ export const U = Math.max(1, Math.round(2 * PixelRatio.get())) / PixelRatio.get(
 const looks = () => {
   const A = RAMPS.amber
   return {
-    panel: [C.edge, C.panel, C.panelLo, C.outline, true],
+    // The Dungeon's panels are lit like a game's: cyan from above, pink from below.
+    panel: isDungeon() ? [C.teal, C.panel, '#a8408c', C.outline, true] : [C.edge, C.panel, C.panelLo, C.outline, true],
     card: [C.panelHi, C.panel, C.panelLo, C.outline, true],
     cardActive: [C.tealHi, C.tealMid, C.tealDark, C.tealOutline, true],
     button: [C.raisedHi, C.raised, C.raisedLo, C.outline, true],

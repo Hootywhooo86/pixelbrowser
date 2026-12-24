@@ -20,7 +20,7 @@ export function onXpEvent(fn) {
 }
 
 /** Give XP for something the user did. kind: 'blocked' | 'tabCleaned' | 'articleFinished' | 'dailyVisit' | 'sync'. */
-export function award(kind, n = 1) {
+export function award(kind, n = 1, quest = null) {
   const s = getState()
   if (!s) return { levelUp: false, newBadges: [] }
   const res = applyAward(s.xp, kind, n, dayString())
@@ -31,18 +31,18 @@ export function award(kind, n = 1) {
   if (kind === 'dailyVisit' && [7, 30, 100, 365].includes(res.xp.streak)) emit('streak.milestone', { days: res.xp.streak })
   if (kind === 'tabCleaned') emit('tabs.cleaned', { count: n })
   if (res.levelUp) play('levelup')
-  if (res.levelUp || res.newBadges.length) {
+  if (res.levelUp || res.newBadges.length || quest) {
     // unlocked: the thing this level adds to Bitter's world, e.g. { id: 'tent', name: 'Tent' }, or null.
     const level = levelOf(res.xp.total)
-    const event = { levelUp: res.levelUp, level, newBadges: res.newBadges, unlocked: res.levelUp ? unlockAt(level) : null }
+    const event = { levelUp: res.levelUp, level, newBadges: res.newBadges, unlocked: res.levelUp ? unlockAt(level) : null, quest }
     for (const fn of listeners) fn(event)
   }
   return { levelUp: res.levelUp, newBadges: res.newBadges }
 }
 
-/** Give a fixed amount of XP (a finished weekly quest). */
-export function grantXp(amount, reason = 'quest') {
-  return award('quest', amount)
+/** Give a fixed amount of XP, for a finished weekly quest { id, xp }. */
+export function grantXp(amount, quest = null) {
+  return award('quest', amount, quest)
 }
 
 /** Merge XP synced from another device (call after sync pulls records). */

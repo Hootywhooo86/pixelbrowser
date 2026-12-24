@@ -21,7 +21,7 @@ import PixelFrame, { U } from './pixel/PixelFrame'
 import { VoiceButton } from './voice'
 import PixelIcon from './PixelIcon'
 import { SearchSuggestionsRow } from './AddressSuggestions'
-import { C, setTheme, px, sys } from './theme'
+import { C, levelWord, setTheme, themeId, px, sys } from './theme'
 import { DARK_CHOICES, darkSitesSupported } from './dark-sites'
 import { phoneFolderSupported } from './phone-downloads'
 import { THEMES, SWATCHES, themeColors } from './themes'
@@ -231,7 +231,6 @@ function SettingsList({ sections, query, setQuery, page, setPage, onOpenTool }) 
   const shieldsOn = useStore((s) => s.shields?.enabled !== false)
   const blocked = useStore((s) => (s.shields?.totals?.ads || 0) + (s.shields?.totals?.trackers || 0))
   const logins = useStore((s) => (s.passwordIndex || []).length)
-  const theme = useStore((s) => s.theme || 'bit')
   const syncOn = useStore((s) => !!s.sync?.enabled)
   const layout = useStore((s) => s.tabLayout)
   const lastBackupAt = useStore((s) => s.lastBackupAt || 0)
@@ -239,7 +238,7 @@ function SettingsList({ sections, query, setQuery, page, setPage, onOpenTool }) 
   const live = {
     shields: !shieldsOn ? 'Off' : blocked ? `${fmt(blocked)} blocked` : undefined,
     passwords: logins ? `${logins} saved` : undefined,
-    appearance: theme === 'custom' ? 'Your own theme' : THEMES[theme]?.label,
+    appearance: themeId() === 'custom' ? 'Your own theme' : THEMES[themeId()]?.label,
     sync: syncOn ? 'On, encrypted' : undefined,
     tabs: `Shown as a ${layout === 'list' ? 'list' : 'grid'}`,
     backup: lastBackupAt ? `Last saved ${new Date(lastBackupAt).toLocaleDateString()}` : undefined,
@@ -765,10 +764,10 @@ function FamilyPage() {
       <PixelFrame variant="panel" style={[st.card, { flexDirection: 'row', alignItems: 'center', gap: 14 }]}>
         <Mascot size={64} />
         <View style={{ flex: 1 }}>
-          <PText style={{ color: C.orangeText, fontSize: 26 }}>Level {prog.level}</PText>
+          <PText style={{ color: C.orangeText, fontSize: 26 }}>{levelWord()} {prog.level}</PText>
           <PProgress value={prog.pct} color={C.orange} style={{ marginVertical: 8 }} />
           <Text style={st.muted}>
-            {fmt(xp.total)} XP · {fmt(prog.needed - prog.into)} to level {prog.level + 1}
+            {fmt(xp.total)} XP · {fmt(prog.needed - prog.into)} to {levelWord().toLowerCase()} {prog.level + 1}
           </Text>
         </View>
       </PixelFrame>
@@ -1073,7 +1072,7 @@ function MediaPage() {
 
 function AppearancePage() {
   const s = useSettings()
-  const current = s.theme || 'bit'
+  const current = themeId()
   const [custom, setCustom] = useState(() => s.customTheme || { accent: C.teal, bg: C.bg, panel: C.panel, ink: C.ink })
   const [slot, setSlot] = useState('accent')
   const [msg, setMsg] = useState('')

@@ -121,6 +121,8 @@ export const THEMES = {
   ),
   // The id stays "gameboy" so saved and synced choices keep working.
   gameboy: make('gameboy', 'Pocket green', { bg: '#0f380f', panel: '#1e4d1e', edge: '#3d763d', accent: '#9bbc0f', accentDark: '#5a7a0a', ink: '#e0f8d0', muted: '#a9c84a', orange: '#c4e05a' }, { colors: { purple: '#c4e05a', purpleDark: '#24451a' } }),
+  // Its own scene, Bitter and wording: see isDungeon() in theme.js.
+  dungeon: make('dungeon', 'Dungeon', { bg: '#0b0912', panel: '#1b1826', edge: '#565069', accent: '#3fd6ea', accentDark: '#15607a', ink: '#f6f1ff', muted: '#a9a2bf', orange: '#ffb02e' }, { colors: { pink: '#ff6fcf', purple: '#c79bff', raised: '#37324a', hover: '#28243a', outline: '#05040a', panelHi: '#787190', purpleDark: '#2a1250' } }),
   arcade: make('arcade', 'Arcade neon', { bg: '#0a0014', panel: '#1a0633', edge: '#3a0f66', accent: '#ff2bd6', accentDark: '#9a0f80', ink: '#fff0ff', muted: '#b48ad8', orange: '#00f0ff' }, { colors: { pink: '#ffe14d' } }),
   sunset: make('sunset', 'Sunset', { bg: '#1a0b14', panel: '#2b1220', edge: '#4a1d33', accent: '#ff7b54', accentDark: '#a8452a', ink: '#fff1e6', muted: '#c99a9a', orange: '#ffd23f' }),
   mono: make('mono', 'Mono (high contrast)', { bg: '#000000', panel: '#111111', edge: '#ffffff', accent: '#ffffff', accentDark: '#888888', ink: '#ffffff', muted: '#cccccc', orange: '#ffff00' }, { colors: { pink: '#ff6b6b', purple: '#ffffff', purpleDark: '#333333' } }),
