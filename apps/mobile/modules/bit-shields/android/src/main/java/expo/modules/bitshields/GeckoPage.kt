@@ -158,6 +158,14 @@ class GeckoPage(private val context: Context, val private: Boolean) {
     val run = early.toList()
     early.clear()
     run.forEach { GeckoEngine.run(at, it) }
+    // A quick page has finished before its script could say it started.
+    if (!loading) finished()
+  }
+
+  private fun finished() {
+    emit("onLoadProgress", mapOf("progress" to 1.0, "url" to url))
+    emit("onLoadEnd", nav())
+    moved()
   }
 
   /** The engine remembers answers for good; "Allow once" must not. */
@@ -241,11 +249,7 @@ class GeckoPage(private val context: Context, val private: Boolean) {
 
     override fun onPageStop(s: GeckoSession, ok: Boolean) {
       loading = false
-      emit("onLoadProgress", mapOf("progress" to 1.0, "url" to url))
-      if (ok && url.isNotEmpty()) {
-        emit("onLoadEnd", nav())
-        moved()
-      }
+      if (ok && url.isNotEmpty()) finished() else emit("onLoadProgress", mapOf("progress" to 1.0, "url" to url))
     }
 
     override fun onSessionStateChange(s: GeckoSession, next: GeckoSession.SessionState) {

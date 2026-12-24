@@ -162,7 +162,7 @@ object GeckoEngine {
         release()
       }
       "blocked" -> {
-        val list = m.optJSONArray("list") ?: return
+        val list = try { JSONArray(m.optString("list")) } catch (e: Throwable) { return }
         for (i in 0 until list.length()) {
           val b = list.optJSONArray(i) ?: continue
           BitShields.noteBlocked(b.optString(0), b.optString(1), b.optInt(2))

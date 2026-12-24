@@ -14,7 +14,8 @@ function tell() {
   telling = null
   const list = [...blocked].map(([k, n]) => [...k.split('\n'), n])
   blocked = new Map()
-  port?.postMessage({ type: 'blocked', list })
+  // As text: the engine drops messages with a list of lists in them.
+  port?.postMessage({ type: 'blocked', list: JSON.stringify(list) })
 }
 
 function decide(d) {
