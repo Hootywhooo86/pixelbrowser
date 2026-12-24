@@ -7,7 +7,7 @@ Screenshots and the log go to smoke/. Exits 1 if a check fails."""
 import http.server, os, re, subprocess, sys, threading, time
 import xml.etree.ElementTree as ET
 
-PKG = 'com.pixelbrowser.app'
+PKG = os.environ.get('BIT_PKG', 'com.pixelbrowser.app')
 OUT = 'smoke'
 os.makedirs(OUT, exist_ok=True)
 failed = []
@@ -23,6 +23,25 @@ PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title
 <h1>Page PATH</h1><a style="background:#806000" href="tel:7805550100">CALLTHEM</a><a style="background:#008080" href="NEXT">NEXTPAGE</a><a style="background:#804080" href="/three" target=_blank>NEWWINDOW</a>
 <button style="background:#606060" onclick="window.open('/popup','p','width=300,height=300')">SMALLPOPUP</button><a style="background:#a05010" href="/file.pdf">GETFILE</a>
 <script>if(location.pathname=='/')setTimeout(function(){window.open('/ad')},800)</script>"""
+
+# What only the engine can do. Each page's band turns green when it works.
+GREEN = '00c853'
+TRY = """<!doctype html><meta name=viewport content="width=device-width"><title>Try</title>
+<style>body{margin:0}h1{margin:0;padding:60px 12px;color:#fff;background:#b00020}button,select{display:block;width:90%;height:80px;margin:12px 5%;border:0;font-size:20px;background:#606060;color:#fff}</style>
+<h1>Trying</h1>BODY<script nonce=bit>function good(){document.querySelector('h1').style.background='#00c853'}
+CODE</script>"""
+TRIES = {
+    # The app's scripts run, also under a strict content policy and in frames.
+    '/scripts': ('<iframe src="/inner"></iframe>', "var top_=!!window.ReactNativeWebView;addEventListener('message',function(e){if(top_&&e.data==='inner ok')good()})"),
+    '/inner': ('', "parent.postMessage(window.ReactNativeWebView?'inner ok':'no','*')"),
+    # An ad address is stopped while an ordinary one gets through. The rules are
+    # downloaded when the app first runs, so keep trying.
+    '/ads': ('', "function get(u){return fetch(u,{mode:'no-cors',cache:'no-store'}).then(function(){return 1},function(){return 0})}setInterval(function(){Promise.all([get('https://securepubads.g.doubleclick.net/tag/js/gpt.js'),get('https://example.com/')]).then(function(a){if(!a[0]&&a[1])good()})},3000)"),
+    # A sign-in window: tells the page that opened it, then closes itself.
+    '/signin': ('<button>SIGNIN</button>', "document.querySelector('button').onclick=function(){window.open('/signed','s','width=400,height=500')};addEventListener('message',function(e){if(e.data==='signed in')good()})"),
+    '/signed': ('', "setTimeout(function(){opener.postMessage('signed in','*');window.close()},1500)"),
+    '/choose': ('<select><option>Option one<option>Option two</select>', "document.querySelector('select').onchange=function(e){if(e.target.selectedIndex===1)good()}"),
+}
 
 
 def make_pdf():
@@ -45,7 +64,12 @@ class Web(http.server.BaseHTTPRequestHandler):
         hits.append(self.path)
         pdf = self.path.endswith('.pdf')
         body = make_pdf() if pdf else PAGE.replace('BAND', BANDS.get(self.path, '000000')).replace('PATH', self.path).replace('NEXT"', ('/five' if self.path == '/four' else '/two') + '"').encode()
+        if self.path in TRIES:
+            html, code = TRIES[self.path]
+            body = TRY.replace('BODY', html).replace('CODE', code).encode()
         self.send_response(200)
+        if self.path in ('/scripts', '/inner'):
+            self.send_header('Content-Security-Policy', "script-src 'nonce-bit'")
         self.send_header('Content-Type', 'application/pdf' if pdf else 'text/html')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
@@ -228,7 +252,7 @@ time.sleep(3)
 ok('a background tab loads while this page stays', '/two' in hits and shows('/', 5))
 press('SMALLPOPUP')
 ok('tapped pop-up opens', shows('/popup'))
-tap('(?i)^close$', 5)
+adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
 ok('closing the pop-up shows the page', shows('/'))
 press('GETFILE')
 for _ in range(15):
@@ -290,6 +314,33 @@ if tap('(?i)private tab', 8):
 else:
     ok('private tab opens', False)
 
+def green(wait=15):
+    end = time.time() + wait
+    while time.time() < end:
+        if colour(GREEN):
+            return True
+        time.sleep(1)
+    return False
+
+
+launch()
+view(SITE + '/scripts')
+ok("the app's page scripts run under a strict policy and in frames", green())
+view(SITE + '/signin')
+at = colour('606060')
+if at:
+    adb('shell', 'input', 'tap', str(at[0] // 3), str(at[1]))
+ok('a sign-in window reports back and closes itself', green())
+view(SITE + '/choose')
+at = colour('606060')
+if at:
+    adb('shell', 'input', 'tap', str(at[0] // 3), str(at[1]))
+tap('^Option two$', 8)
+ok('a list on a page can be chosen from', green())
+view(SITE + '/ads')
+ok('ads are blocked and ordinary addresses are not', green(120))
+view('https://accounts.google.com/')
+ok("Google's sign-in page opens", bool(find('(?i)email or phone|sign in', 40)) and not find("(?i)couldn.t sign you in|may not be secure", 2))
 log = adb('logcat', '-d')
 open(f'{OUT}/logcat.txt', 'w').write(log)
 # Only Bit Browser's own crashes: Java, native, frozen. The checking tools can crash too.
