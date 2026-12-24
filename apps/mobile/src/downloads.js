@@ -224,6 +224,27 @@ function cookieFor(url, isPrivate) {
   }
 }
 
+// Android: the engine fetches files itself, signed in just like the tab is.
+const engine = (() => {
+  const native = Platform.OS === 'android' ? requireOptionalNativeModule('BitShields') : null
+  return native?.saveFile ? native : null
+})()
+
+function engineTask({ id, token, url, referer, isPrivate, path, onBytes }) {
+  return {
+    async downloadAsync() {
+      const sub = engine.addListener('onFileProgress', (e) => e.id === id && onBytes(e.got, e.total))
+      try {
+        const res = await engine.saveFile(id, token || null, url, /^https?:/i.test(referer || '') ? referer : null, isPrivate, path)
+        return res && { ...res, uri: path }
+      } finally {
+        sub.remove()
+      }
+    },
+    cancelAsync: async () => engine.cancelFile(id),
+  }
+}
+
 async function hop(url, method, headers) {
   const stop = new AbortController()
   const timer = setTimeout(() => stop.abort(), 8000)
@@ -269,7 +290,7 @@ async function finalAddress(url, cookie, headers, isPrivate) {
  * Download a file into the app; it appears in the Downloads list. `private`:
  * from a private tab, so it uses that side's cookies and isn't remembered.
  */
-export async function startDownload({ url, filename, mimeType, headers, cookie, referer, userAgent, private: isPrivate = false } = {}) {
+export async function startDownload({ url, token, filename, mimeType, headers, cookie, referer, userAgent, private: isPrivate = false } = {}) {
   await load()
   const { name, path } = await uniquePath(filename || guessFilename(url), isPrivate)
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -280,22 +301,26 @@ export async function startDownload({ url, filename, mimeType, headers, cookie, 
 
   if (!isPrivate) askForNotes()
   let lastTick = 0
-  // Send what the page would: the file's own cookies (for signed-in files),
-  // where the link was clicked and the browser's own user agent.
-  const sendHeaders = { ...(headers || {}) }
-  if (referer) sendHeaders.Referer = referer
-  if (userAgent) sendHeaders['User-Agent'] = userAgent
-  const from = await finalAddress(url, cookie || cookieFor(url, isPrivate), sendHeaders, isPrivate)
-  if (from.cookie) sendHeaders.Cookie = from.cookie
-  if (!items.some((d) => d.id === id)) return undefined // removed while we were asking
-  const wantPdf = isPdf(name) || isPdf(mimeType || '')
-  const task = FileSystem.createDownloadResumable(from.url, path, { headers: sendHeaders }, ({ totalBytesWritten, totalBytesExpectedToWrite }) => {
+  const onBytes = (got, total) => {
     const now = Date.now()
     if (now - lastTick < 250) return
     lastTick = now
-    const total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : 0
-    patch(id, { size: total || totalBytesWritten, progress: total ? totalBytesWritten / total : 0 })
-  })
+    patch(id, { size: total > 0 ? total : got, progress: total > 0 ? got / total : 0 })
+  }
+  let task
+  if (engine) task = engineTask({ id, token, url, referer, isPrivate, path, onBytes })
+  else {
+    // Send what the page would: the file's own cookies (for signed-in files),
+    // where the link was clicked and the browser's own user agent.
+    const sendHeaders = { ...(headers || {}) }
+    if (referer) sendHeaders.Referer = referer
+    if (userAgent) sendHeaders['User-Agent'] = userAgent
+    const from = await finalAddress(url, cookie || cookieFor(url, isPrivate), sendHeaders, isPrivate)
+    if (from.cookie) sendHeaders.Cookie = from.cookie
+    task = FileSystem.createDownloadResumable(from.url, path, { headers: sendHeaders }, ({ totalBytesWritten, totalBytesExpectedToWrite }) => onBytes(totalBytesWritten, totalBytesExpectedToWrite))
+  }
+  if (!items.some((d) => d.id === id)) return undefined // removed while we were asking
+  const wantPdf = isPdf(name) || isPdf(mimeType || '')
   tasks.set(id, task)
   try {
     const res = await task.downloadAsync()

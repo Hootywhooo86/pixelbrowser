@@ -3,6 +3,7 @@ package expo.modules.bitshields
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Handler
@@ -34,9 +35,14 @@ object BitPermissions {
   @Volatile private var saved: Map<String, Map<String, String>> = emptyMap()
 
   // "Allow once" (and Block in a private tab) lasts until the tab opens another page.
-  private val thisPage = WeakHashMap<WebView, HashMap<String, String>>()
+  private val thisPage = WeakHashMap<Any, HashMap<String, String>>()
 
-  private class Ask(val view: WebView, val host: String, val kinds: List<String>, val key: Any?, val answer: (Boolean) -> Unit) {
+  /** The tab that asks: `tab` is its WebView or GeckoPage. */
+  class Who(val tab: Any, val context: Context, val page: String?, val private: Boolean, val activity: Activity?)
+
+  private fun of(view: WebView) = Who(view, view.context, view.url, BitProfiles.isPrivate(view), BitShields.activityFor(view))
+
+  private class Ask(val who: Who, val host: String, val kinds: List<String>, val key: Any?, val answer: (Boolean) -> Unit) {
     private var done = false
     fun finish(ok: Boolean) {
       if (done) return
@@ -79,7 +85,7 @@ object BitPermissions {
     }
     if (kinds.isEmpty()) return false
     val resources = request.resources
-    add(Ask(view, request.origin?.host.orEmpty(), kinds, request) { ok -> if (ok) request.grant(resources) else request.deny() })
+    add(Ask(of(view), request.origin?.host.orEmpty(), kinds, request) { ok -> if (ok) request.grant(resources) else request.deny() })
     return true
   }
 
@@ -87,12 +93,34 @@ object BitPermissions {
 
   fun onLocation(view: WebView, origin: String?, callback: GeolocationPermissions.Callback) {
     val host = try { Uri.parse(origin ?: "").host.orEmpty() } catch (e: Throwable) { "" }
-    add(Ask(view, host, listOf("location"), null) { ok -> callback.invoke(origin, ok, false) })
+    add(Ask(of(view), host, listOf("location"), null) { ok -> callback.invoke(origin, ok, false) })
   }
 
-  fun onLocationCanceled(view: WebView) = cancel { it.view === view && it.key == null }
+  fun onLocationCanceled(view: WebView) = cancel { it.who.tab === view && it.key == null }
 
   fun onPageStarted(view: WebView) { thisPage.remove(view) }
+
+  // For GeckoPage: the same questions, by tab.
+
+  fun ask(who: Who, host: String, kinds: List<String>, answer: (Boolean) -> Unit) = add(Ask(who, host, kinds, null, answer))
+
+  fun pageStarted(tab: Any) { thisPage.remove(tab) }
+
+  /** The tab closed: its questions get a no. */
+  fun dropFor(tab: Any) {
+    waiting.filter { it.who.tab === tab }.forEach { waiting.remove(it); it.finish(false) }
+    current?.takeIf { it.who.tab === tab }?.let { end(it, false) }
+  }
+
+  /** Only Android's own question, for something the site was already allowed. */
+  fun androidOnly(context: Context, names: Array<String>, answer: (Boolean) -> Unit) {
+    val ok = { names.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } }
+    // "Approximate" is enough for a site.
+    val some = { ok() || (names.any { it.contains("LOCATION") } && names.any { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) }
+    val asker = askAndroid
+    if (some() || asker == null) return answer(some())
+    try { asker(names) { main.post { answer(some()) } } } catch (e: Throwable) { answer(false) }
+  }
 
   /** The screen is going away: answer everything with no. */
   fun reset() {
@@ -138,20 +166,20 @@ object BitPermissions {
 
   private fun decide(ask: Ask) {
     if (ask.host.isEmpty()) return end(ask, false)
-    val here = thisPage[ask.view]
+    val here = thisPage[ask.who.tab]
     val rules = saved[keyOf(ask.host)]
     val states = ask.kinds.associateWith { k -> here?.get("${ask.host} $k") ?: rules?.get(k) }
     if (states.containsValue("block")) return end(ask, false)
     val unknown = ask.kinds.filter { states[it] != "allow" }
     if (unknown.isEmpty()) return android(ask)
-    val activity = BitShields.activityFor(ask.view) ?: return end(ask, false)
+    val activity = ask.who.activity ?: return end(ask, false)
     question(activity, ask, unknown)
   }
 
   private fun question(activity: Activity, ask: Ask, kinds: List<String>) {
-    val private = BitProfiles.isPrivate(ask.view)
+    val private = ask.who.private
     val what = kinds.joinToString(" and ") { LABELS[it] ?: it }
-    val pageHost = try { Uri.parse(ask.view.url ?: "").host.orEmpty() } catch (e: Throwable) { "" }
+    val pageHost = try { Uri.parse(ask.who.page ?: "").host.orEmpty() } catch (e: Throwable) { "" }
     val message = StringBuilder()
     if (pageHost.isNotEmpty() && keyOf(pageHost) != keyOf(ask.host)) message.append("${ask.host} is inside the page from $pageHost.\n\n")
     message.append(if (private) "This is a private tab, so your answer isn't saved." else "You can change this later in Site settings.")
@@ -177,7 +205,7 @@ object BitPermissions {
       saved = saved + (key to (saved[key].orEmpty() + kinds.associateWith { answer }))
       try { listener?.invoke(mapOf<String, Any?>("host" to ask.host) + kinds.associateWith { answer }) } catch (e: Throwable) {}
     } else {
-      thisPage.getOrPut(ask.view) { HashMap() }.apply { kinds.forEach { put("${ask.host} $it", answer) } }
+      thisPage.getOrPut(ask.who.tab) { HashMap() }.apply { kinds.forEach { put("${ask.host} $it", answer) } }
     }
     if (answer == "allow") android(ask) else end(ask, false)
   }
@@ -193,14 +221,14 @@ object BitPermissions {
     }
     if (granted(ask)) return end(ask, true)
     val asker = askAndroid
-    if (asker == null || BitShields.activityFor(ask.view) == null) return end(ask, false)
+    if (asker == null || ask.who.activity == null) return end(ask, false)
     try {
       asker(wanted.toTypedArray()) { main.post { if (current === ask) end(ask, granted(ask)) } }
     } catch (e: Throwable) { end(ask, false) }
   }
 
   private fun granted(ask: Ask): Boolean {
-    val has = { p: String -> ask.view.context.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED }
+    val has = { p: String -> ask.who.context.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED }
     return try {
       ask.kinds.all {
         when (it) {

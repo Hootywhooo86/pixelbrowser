@@ -72,11 +72,13 @@ export async function disableTor() {
 /** On app start: if Tor mode was on, put the proxy back (or turn it off if Orbot isn't running). */
 export async function restoreTor() {
   if (!torOn() || !native?.setProxy) return
+  // The proxy first, so no page can slip out before it. If Tor is still
+  // starting, pages wait or fail rather than leak.
+  const set = native.setProxy([`socks5://127.0.0.1:${SOCKS}`, `127.0.0.1:${HTTP}`])
   const up = (await native.portOpen(SOCKS).catch(() => false)) || (await native.portOpen(HTTP).catch(() => false))
   if (!up) native.startOrbot?.()
-  // Keep the proxy even if Tor is still starting: pages wait rather than leak.
   try {
-    await native.setProxy([`socks5://127.0.0.1:${SOCKS}`, `127.0.0.1:${HTTP}`])
+    await set
   } catch {
     update((s) => (s.torMode = false))
   }

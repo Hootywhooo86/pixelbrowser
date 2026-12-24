@@ -3,9 +3,9 @@
 // Chat with Ask/Agent modes, tab context, page and video summaries, source
 // chips, and AI web apps (ChatGPT, Claude, Gemini…) with your own account.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { View, ScrollView, TextInput, Pressable, Text, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native'
-import { WebView } from 'react-native-webview'
+import { PageView } from './GeckoWebView'
 import { WEB_APPS, EXTRACT_PAGE, isYouTubeWatch } from '@pixelbrowser/ai-core'
 import { ask, session, answerConfirm } from './ai'
 import { useStore } from './store'
@@ -63,6 +63,7 @@ export default function AIPanel({ browser, visible, side = false, request, onClo
   const [tall, setTall] = useState(false)
   const scroller = useRef(null)
   const appView = useRef(null)
+  const appSource = useMemo(() => ({ uri: WEB_APPS[app]?.url }), [app])
 
   const onEvent = (e) => {
     switch (e.type) {
@@ -192,7 +193,7 @@ export default function AIPanel({ browser, visible, side = false, request, onClo
       </View>
 
       {app ? (
-        <WebView ref={appView} source={{ uri: WEB_APPS[app].url }} style={{ flex: 1, backgroundColor: C.bg }} setSupportMultipleWindows={false} />
+        <PageView ref={appView} source={appSource} active={visible} style={{ flex: 1, backgroundColor: C.bg }} />
       ) : view === 'apps' ? (
         <ScrollView contentContainerStyle={st.apps}>
           <Text style={st.muted}>Use any AI with your own account. Tap Share page to paste the page into it.</Text>

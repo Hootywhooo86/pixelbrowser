@@ -2,12 +2,11 @@
 // Real web engine (WKWebView / Android WebView) inside the pixel shell, with
 // the same Comet-style AI and encrypted sync as the desktop app.
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { View, Text, Pressable, StyleSheet, Platform, Linking, Alert, ToastAndroid, ScrollView, AppState, BackHandler, Keyboard, Dimensions, Share, useWindowDimensions } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 import * as Clipboard from 'expo-clipboard'
 import { useFonts } from 'expo-font'
-import { WebView } from 'react-native-webview'
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as ScreenOrientation from 'expo-screen-orientation'
 import * as NavigationBar from 'expo-navigation-bar'
@@ -79,6 +78,8 @@ import { mediaPageJS, siteSpeedJS, setSpeed, reportMedia, setBackgroundPlay, onM
 import { restoreTor } from './src/tor'
 import { upgradeUrl, noteUpgrade, fallbackFor, clearUpgrade } from './src/https-upgrade'
 import { autoconsentFor } from './src/autoconsent'
+import { PageView, hasGecko } from './src/GeckoWebView'
+import { setPageScripts, configureEngine, DARK_JS } from './src/page-scripts'
 import { fingerprintFor } from './src/fingerprint'
 import { kidsCheck, isKidsMode, KIDS_YOUTUBE_JS, KidsLock, useKids, startScreenTime } from './src/kids'
 import WatchersScreen from './src/WatchersScreen'
@@ -354,8 +355,9 @@ function Browser() {
     const tabSub = nativeWeb?.addListener?.('onOpenTab', (e) => {
       if (!e?.url) return
       // A pop-up for a phone number, email or app link (Google's Call button): open that app.
-      if (!/^https?:/i.test(e.url)) return openExternal(e.url)
+      if (!/^(https?|about|blob|data|javascript):/i.test(e.url)) return openExternal(e.url)
       logDownloadEvent('new window → tab', e.url)
+      if (e.window) return openWindow(e)
       const from = tabsRef.current.find((t) => t.id === activeRef.current)
       openTab(e.url, { private: e.private ?? !!from?.private, opener: from?.id })
     })
@@ -376,12 +378,12 @@ function Browser() {
       toast(`Opening ${filename}`)
       // The page isn't coming: this address was a file. A tab opened just for
       // it closes again, so you don't end up on an empty white page.
-      const t = tabsRef.current.find((x) => x.loading && (sameAddress(x.nav.uri, e.url) || sameAddress(x.url, e.url))) || tabsRef.current.find((x) => x.id === activeRef.current && x.loading)
+      const t = tabsRef.current.find((x) => e.tab && String(x.id) === e.tab) || tabsRef.current.find((x) => x.loading && (sameAddress(x.nav.uri, e.url) || sameAddress(x.url, e.url))) || tabsRef.current.find((x) => x.id === activeRef.current && x.loading)
       if (t) {
         stopWaiting(t.id)
         if (!t.shown && t.opener != null) closeTab(t.id)
       }
-      startDownload({ url: e.url, filename, mimeType: e.mimetype || undefined, cookie: e.cookie, userAgent: e.userAgent, referer: e.pageUrl, private: !!e.private }).then(downloaded).catch(downloadFailed)
+      startDownload({ url: e.url, token: e.token, filename, mimeType: e.mimetype || undefined, cookie: e.cookie, userAgent: e.userAgent, referer: e.pageUrl, private: !!e.private }).then(downloaded).catch(downloadFailed)
     })
     return () => {
       sub?.remove?.()
@@ -545,6 +547,23 @@ function Browser() {
     }
     play('tab')
     return tab.id
+  }
+
+  // A window a page opened (Android). It's already loading and keeps its link to
+  // that page, so sign-in windows can report back; it only needs a tab.
+  const openWindow = ({ url, window, private: priv, opener }) => {
+    const from = tabsRef.current.find((t) => String(t.id) === String(opener)) || tabsRef.current.find((t) => t.id === activeRef.current)
+    const ok = checkUrl(url)
+    if (ok.risky || ok.kids) {
+      nativeWeb.dropWindow(window)
+      return openTab(url, { private: priv, opener: from?.id })
+    }
+    const tab = { ...newTab(url, { private: priv, opener: from?.id }), window, loading: isWeb(url) }
+    if (tab.loading) keepWaiting(tab.id)
+    if (!opener) setAiOpen(false) // from an AI app in the panel, which covers the tabs
+    setTabs((list) => [...list, tab])
+    setActiveId(tab.id)
+    play('tab')
   }
 
   // Everything remembered about a tab goes with it.
@@ -1052,9 +1071,11 @@ function Browser() {
     // Open right away; the page snapshot for its card arrives a moment later.
     setTabsOpen(true)
     const id = activeRef.current
-    if (pageArea.current)
-      captureRef(pageArea.current, { format: 'jpg', quality: 0.5, width: 360 })
-        .then((uri) => setThumbs((t) => ({ ...t, [id]: uri })))
+    // The engine draws pages on a layer of its own, which only it can take a picture of.
+    const page = views.current[id]?.capture?.(360)
+    if (page || pageArea.current)
+      (page || captureRef(pageArea.current, { format: 'jpg', quality: 0.5, width: 360 }))
+        .then((uri) => uri && setThumbs((t) => ({ ...t, [id]: uri })))
         .catch(() => {})
   }
 
@@ -1342,6 +1363,14 @@ function Browser() {
         }
         return true
       }
+      // Android's engine can go on to the better address by itself. Asking for it
+      // again would lose a form that's being sent.
+      if (hasGecko && (d.action === 'upgrade' || (d.action === 'load' && !kidsCheck(req.url).redirect))) {
+        if (d.action === 'upgrade') noteUpgrade(t.id, d.from, d.url)
+        lastLoad.current[t.id] = { url: d.url, at: Date.now() }
+        nativeWeb.moveLoad(req.url, d.url)
+        return true
+      }
       // Answer the web view first (it waits for us), then do the work.
       setTimeout(() => {
         if (d.action === 'load') loadInTab(t.id, d.url)
@@ -1364,6 +1393,7 @@ function Browser() {
       return false
     },
     download,
+    closeWindow: (t) => tabsRef.current.some((x) => x.id === t.id) && closeTab(t.id),
     onNav: (t, nav) => {
       const cur = tabsRef.current.find((x) => x.id === t.id)
       if (!cur || !nav.url) return
@@ -1693,6 +1723,7 @@ function Browser() {
 
   return (
     <View style={[st.root, onHome && { backgroundColor: C.bg }]}>
+      {hasGecko && <PageScripts autoplay={autoplay} textZoom={getSite(active.url).textZoom || textZoom} dark={darkSites && !getSite(active.url).noDark} darkSites={darkSites} />}
       <StatusBar style={isLightTheme() ? 'dark' : 'light'} hidden={fullscreen} />
 
       {/* address bar (slides away while you scroll down) */}
@@ -2140,10 +2171,13 @@ const NO_MENU = []
 const TabView = memo(function TabView({ tab: t, active, paused, autoplay, textZoom, aiEnabled, watchScroll, shieldsJS, siteKey, dark, h }) {
   // Per-site settings arrive as a JSON string so the memo comparison stays cheap.
   const site = useMemo(() => JSON.parse(siteKey || '{}'), [siteKey])
-  const js = useMemo(() => `${injectedJS(autoplay)}\n${autoconsentFor(site, getState())}\ntrue;`, [autoplay, site])
+  // Android's engine gets its page scripts once for all tabs (see PageScripts).
+  const js = useMemo(() => (hasGecko ? '' : `${injectedJS(autoplay)}\n${autoconsentFor(site, getState())}\ntrue;`), [autoplay, site])
   const beforeJS = useMemo(
     () =>
-      `${fingerprintFor(t.url, site, getState())}\n${autoconsentFor(site, getState())}\n${isKidsMode() ? KIDS_YOUTUBE_JS : ''}\n${CAPTURE_DOWNLOADS_JS}\n${nativePermissions ? '' : permissionsJS(site)}\n${Platform.OS === 'android' && getState().pullToRefresh !== false ? PULL_REFRESH_JS : ''}\n${EXTERNAL_LINKS_JS}\n${site.desktop ? DESKTOP_FIT_JS : ''}\n${shieldsJS || ''}`,
+      hasGecko
+        ? ''
+        : `${fingerprintFor(t.url, site, getState())}\n${autoconsentFor(site, getState())}\n${isKidsMode() ? KIDS_YOUTUBE_JS : ''}\n${CAPTURE_DOWNLOADS_JS}\n${nativePermissions ? '' : permissionsJS(site)}\n${EXTERNAL_LINKS_JS}\n${site.desktop ? DESKTOP_FIT_JS : ''}\n${shieldsJS || ''}`,
     [shieldsJS, site, hostOf(t.url)]
   )
   // A tab woken from sleep reopens its last page; after that every t.nav
@@ -2158,9 +2192,13 @@ const TabView = memo(function TabView({ tab: t, active, paused, autoplay, textZo
     ) : null
   }
   return (
-    <WebView
+    <PageView
       ref={(r) => h.ref(t.id, r)}
       source={source}
+      active={active}
+      // A window another page opened: it's loading already, and can report back.
+      windowToken={t.window}
+      onWindowClose={() => h.closeWindow(t)}
       // Hidden tabs must not take up space: the WebView's outer
       // container is flex: 1 by default, so hide that, not just the page.
       containerStyle={active ? st.pageBox : st.hidden}
@@ -2216,6 +2254,34 @@ const TabView = memo(function TabView({ tab: t, active, paused, autoplay, textZo
 })
 
 const nothing = () => <View />
+
+// Android: the scripts and settings every page shares. Set again when one changes.
+const PageScripts = memo(function PageScripts({ autoplay, textZoom, dark, darkSites }) {
+  const sites = useStore((s) => JSON.stringify(s.siteSettings || {}))
+  const consent = useStore((s) => s.autoconsent !== false)
+  const pull = useStore((s) => s.pullToRefresh !== false)
+  const fingerprint = useStore((s) => s.fingerprintProtection !== false)
+  const kids = useStore(() => isKidsMode())
+  const where = (key, value) => Object.entries(JSON.parse(sites)).filter(([, v]) => v[key] === value).map(([h]) => h)
+  // Before the tabs' first pages are asked for.
+  useLayoutEffect(() => {
+    setPageScripts({
+      common: [
+        { id: 'start', allFrames: true, code: [kids ? KIDS_YOUTUBE_JS : '', CAPTURE_DOWNLOADS_JS, pull ? PULL_REFRESH_JS : '', EXTERNAL_LINKS_JS].join('\n') },
+        { id: 'page', runAt: 'document_end', code: injectedJS(autoplay) },
+      ],
+      perSite: [
+        { id: 'consent', allFrames: true, code: consent ? autoconsentFor({}, {}) : '', off: where('autoconsent', false) },
+        { id: 'desktop', code: DESKTOP_FIT_JS, on: where('desktop', true) },
+        { id: 'dark', code: darkSites ? DARK_JS : '', off: where('noDark', true) },
+      ],
+    })
+  }, [sites, consent, pull, kids, autoplay, darkSites])
+  useLayoutEffect(() => {
+    configureEngine({ textZoom, dark, autoplay, fingerprint, fingerprintOff: where('fingerprint', false) })
+  }, [textZoom, dark, autoplay, fingerprint, sites])
+  return null
+})
 
 // The moving line under the address bar.
 function LoadBar({ tabId, tone }) {

@@ -38,6 +38,7 @@ object BitShields {
   private const val TAG = "BitShields"
 
   @Volatile var enabled = true
+    set(value) { field = value; GeckoEngine.setShieldOn(value) }
   @Volatile private var block: Set<String> = emptySet()
   @Volatile private var block3p: Set<String> = emptySet()
   @Volatile private var allow: Set<String> = emptySet()
@@ -170,6 +171,7 @@ object BitShields {
   fun silenceAll() {
     val pause = "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}});"
     val run = Runnable {
+      GeckoPage.closeAll()
       synchronized(views) { views.keys.toList() }.forEach { v ->
         try { v.evaluateJavascript(pause, null); v.onPause() } catch (e: Throwable) {}
       }
@@ -212,8 +214,21 @@ object BitShields {
     pageOf[view] = page
     BitPermissions.onPageStarted(view)
     if (!BitProfiles.isPrivate(view)) BitSites.visited(page)
+    pageStarted(page)
+  }
+
+  /** Counting starts over on a new page. */
+  fun pageStarted(url: String) {
+    val page = strip(url)
     counts[page] = AtomicInteger(0)
     hostOf(page)?.let { latestForHost[it] = page }
+  }
+
+  /** The engine's shield stopped `n` requests to `host` on this page. */
+  fun noteBlocked(page: String, host: String, n: Int) {
+    if (n <= 0) return
+    if (page.isNotEmpty()) synchronized(counts) { counts.getOrPut(page) { AtomicInteger(0) } }.addAndGet(n)
+    if (find(trackers, host) != null) newTrackers.addAndGet(n.toLong()) else newAds.addAndGet(n.toLong())
   }
 
   @JvmStatic
@@ -242,11 +257,13 @@ object BitShields {
     val script = File(base, "docstart.js")
     docStart = if (script.exists()) script.readText() else null
     main.post { synchronized(views) { views.keys.toList() }.forEach { applyDocStart(it) } }
+    GeckoEngine.loadRules(dir)
     return mapOf("block" to block.size, "block3p" to block3p.size, "allow" to allow.size)
   }
 
   fun setSiteOff(hosts: List<String>) {
     siteOff = hosts.map { it.lowercase() }.toHashSet()
+    GeckoEngine.setSiteOff(hosts.map { it.lowercase() }.sorted())
   }
 
   /** Blocked requests on the page at `url` (falls back to the latest page on that host). */

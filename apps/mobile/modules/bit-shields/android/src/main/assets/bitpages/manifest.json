@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Bit Browser pages",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "pages@bitbrowser.app" } },
+  "permissions": ["geckoViewAddons", "nativeMessaging", "nativeMessagingFromContent", "tabs"],
+  "optional_permissions": ["userScripts"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "scripts": ["background.js"] },
+  "content_scripts": [
+    { "matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_start", "all_frames": true, "match_about_blank": true }
+  ]
+}

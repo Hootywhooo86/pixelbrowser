@@ -120,6 +120,7 @@
       "./plugins/with-storage-size",
       "expo-notifications",
       "expo-background-task",
+      "./plugins/with-gecko",
       "./plugins/with-pip",
       "./plugins/with-widget",
       [

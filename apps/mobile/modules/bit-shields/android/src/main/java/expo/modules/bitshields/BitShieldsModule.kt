@@ -12,21 +12,79 @@ class BitShieldsModule : Module() {
     if (permissions == null) done() else permissions.askForPermissions({ done() }, *names)
   }
 
+  private val fromEngine: (String, Map<String, Any?>) -> Unit = { name, data -> sendEvent(name, data) }
+
   override fun definition() = ModuleDefinition {
     Name("BitShields")
 
-    Events("onDownload", "onOpenTab", "onPopupBlocked", "onSitePermission", "onMediaControl", "onPipChanged", "onLongPress")
+    Events("onDownload", "onOpenTab", "onPopupBlocked", "onSitePermission", "onMediaControl", "onPipChanged", "onLongPress", "onFileProgress")
 
     OnCreate {
       BitShields.currentActivity = activity
       BitPermissions.askAndroid = askAndroid
+      GeckoEngine.activity = activity
+      GeckoEngine.eventSink = fromEngine
+      // Starting the engine takes a moment: begin now, not at the first page.
+      appContext.reactContext?.let { ctx -> GeckoEngine.onMain { GeckoEngine.start(ctx) } }
     }
 
     // After a reload the new module may already have replaced these.
     OnDestroy {
       if (BitShields.currentActivity === activity) BitShields.currentActivity = null
       if (BitPermissions.askAndroid === askAndroid) BitPermissions.askAndroid = null
+      if (GeckoEngine.activity === activity) GeckoEngine.activity = null
+      if (GeckoEngine.eventSink === fromEngine) GeckoEngine.eventSink = null
     }
+
+    OnActivityResult { _, r -> GeckoActivityResults.arrived(r.requestCode, r.resultCode, r.data) }
+
+    // ---------- web pages (Firefox's engine) ----------
+
+    View(GeckoPageView::class) {
+      Events(*GeckoPageView.EVENTS)
+      Prop("privateTab") { v: GeckoPageView, on: Boolean -> v.private = on }
+      Prop("tabName") { v: GeckoPageView, name: String -> v.tabName = name }
+      Prop("window") { v: GeckoPageView, token: String? -> v.window = token ?: "" }
+      Prop("source") { v: GeckoPageView, source: Map<String, Any?> -> v.source = source }
+      Prop("active") { v: GeckoPageView, on: Boolean -> v.active = on }
+      Prop("desktop") { v: GeckoPageView, on: Boolean -> v.desktop = on }
+      Prop("watchScroll") { v: GeckoPageView, on: Boolean -> v.watchScroll = on }
+      Prop("menuItems") { v: GeckoPageView, items: List<Map<String, String>> -> v.menu = items }
+      Prop("pageColor") { v: GeckoPageView, color: Int -> v.pageColor = color }
+      OnViewDidUpdateProps { v: GeckoPageView -> v.propsChanged() }
+      OnViewDestroys { v: GeckoPageView -> v.close() }
+      AsyncFunction("inject") { v: GeckoPageView, code: String -> v.inject(code) }
+      AsyncFunction("reload") { v: GeckoPageView -> v.reload() }
+      AsyncFunction("stop") { v: GeckoPageView -> v.stop() }
+      AsyncFunction("back") { v: GeckoPageView -> v.back() }
+      AsyncFunction("forward") { v: GeckoPageView -> v.forward() }
+      AsyncFunction("capture") { v: GeckoPageView, width: Int, promise: expo.modules.kotlin.Promise -> v.capture(width, promise) }
+    }
+
+    // The answer to a page's onShouldStart.
+    Function("answerLoad") { id: Int, allow: Boolean -> GeckoEngine.onMain { GeckoPage.answer(id, allow) } }
+
+    // A window nobody wants (kids mode, a dangerous address).
+    Function("dropWindow") { token: String -> GeckoEngine.onMain { GeckoPage.dropWindow(token) } }
+
+    // The scripts every page gets: [{id, code, matches?, excludeMatches?, allFrames?, runAt?}] as JSON.
+    Function("setPageScripts") { json: String -> GeckoEngine.setScripts(json) }
+
+    Function("configureEngine") { textZoom: Int, dark: Boolean, autoplay: String, fingerprint: Boolean, fingerprintOff: List<String> ->
+      GeckoEngine.configure(textZoom, dark, autoplay, fingerprint, fingerprintOff)
+    }
+
+    // The next load of `from` goes to `to` (https, or without tracking tags).
+    Function("moveLoad") { from: String, to: String -> GeckoEngine.move(from, to) }
+
+    // Saves a file with the tab's sign-ins: {status, headers, size}, or null when cancelled.
+    AsyncFunction("saveFile") { id: String, token: String?, url: String, referer: String?, private: Boolean, path: String, promise: expo.modules.kotlin.Promise ->
+      GeckoEngine.save(id, token, url, referer, private, path, { got, total -> sendEvent("onFileProgress", mapOf("id" to id, "got" to got.toDouble(), "total" to total.toDouble())) }) { r, e ->
+        if (e != null) promise.reject("ERR_DOWNLOAD", GeckoEngine.words(e), e) else promise.resolve(r)
+      }
+    }
+
+    Function("cancelFile") { id: String -> GeckoEngine.cancelSave(id) }
 
     // Draw a PDF's pages to images with Android's own PDF renderer, so the
     // viewer works offline and doesn't depend on a script from the internet.
@@ -70,7 +128,7 @@ class BitShieldsModule : Module() {
     OnUserLeavesActivity { BitMedia.onUserLeave(appContext.currentActivity) }
 
     // Android may end the app any time after this.
-    OnActivityEntersBackground { BitTabs.saveAll() }
+    OnActivityEntersBackground { BitTabs.saveAll(); GeckoPage.saveAll() }
 
     // Leaving with Back on the last screen (the app closes): stop all media
     // and the background-play notification.
@@ -111,17 +169,24 @@ class BitShieldsModule : Module() {
 
     AsyncFunction("portOpen") { port: Int -> BitMedia.portOpen(port) }
 
-    Function("proxySupported") { BitMedia.proxySupported() }
+    Function("proxySupported") { true }
 
     AsyncFunction("setProxy") { rules: List<String>, promise: expo.modules.kotlin.Promise ->
-      BitMedia.setProxy(rules) { ok, err -> if (ok) promise.resolve(true) else promise.reject("ERR_PROXY", err ?: "Couldn't set the proxy", null) }
+      // The few screens that still use Android's web view follow along where they can.
+      if (BitMedia.proxySupported()) BitMedia.setProxy(rules) { _, _ -> }
+      GeckoEngine.setProxy(rules)
+      GeckoEngine.onMain { GeckoEngine.settled { promise.resolve(true) } }
     }
 
-    AsyncFunction("clearProxy") { promise: expo.modules.kotlin.Promise -> BitMedia.clearProxy { promise.resolve(it) } }
+    AsyncFunction("clearProxy") { promise: expo.modules.kotlin.Promise -> 
+      if (BitMedia.proxySupported()) BitMedia.clearProxy { }
+      GeckoEngine.setProxy(emptyList())
+      promise.resolve(true)
+    }
 
     // ---------- passkeys ----------
 
-    Function("passkeysSupported") { BitMedia.passkeysSupported() }
+    Function("passkeysSupported") { true }
 
     // ---------- pop-ups ----------
 
@@ -168,7 +233,7 @@ class BitShieldsModule : Module() {
 
     // ---------- dark websites ----------
 
-    Function("darkSitesSupported") { BitDark.supported() }
+    Function("darkSitesSupported") { true }
 
     // ---------- home screen widget ----------
 
@@ -211,18 +276,16 @@ class BitShieldsModule : Module() {
 
     Function("takeTotals") { BitShields.takeTotals() }
 
-    Function("documentStartSupported") { BitShields.documentStartSupported() }
+    // docstart.js runs in every page and frame (GeckoEngine).
+    Function("documentStartSupported") { true }
 
     Function("isBlocked") { url: String, page: String? -> BitShields.match(url, page) != null }
 
-    // Forget everything from private tabs (their own WebView profile): on app
-    // start, after Close all private tabs, and from the panic button.
-    // Resolves true once it's gone, false when it couldn't be (or this phone's
-    // WebView doesn't have profiles).
-    AsyncFunction("clearPrivateData") { promise: expo.modules.kotlin.Promise -> BitProfiles.clear { promise.resolve(it) } }
+    // Private tabs live in memory only: the engine forgets them when the last
+    // one closes. This clears what versions before the new engine left behind.
+    AsyncFunction("clearPrivateData") { promise: expo.modules.kotlin.Promise -> BitProfiles.clear { }; promise.resolve(true) }
 
-    // Can private tabs have their own cookie jar on this phone?
-    Function("privateProfileSupported") { BitProfiles.supported() }
+    Function("privateProfileSupported") { true }
 
     // Keep sign-ins: write cookies to disk now instead of whenever WebView gets
     // around to it, so closing the app right after logging in doesn't lose them.
@@ -241,7 +304,7 @@ class BitShieldsModule : Module() {
     }
 
     // "Forget this site when I close it": one site's cookies and storage.
-    Function("forgetSite") { hosts: List<String>, site: String -> BitSites.forget(hosts, site) }
+    Function("forgetSite") { hosts: List<String>, site: String -> GeckoEngine.forgetSite(site); BitSites.forget(hosts, site) }
 
     // Add to home screen.
     Function("pinShortcutSupported") { appContext.reactContext?.let { BitSites.pinSupported(it) } ?: false }
@@ -253,11 +316,7 @@ class BitShieldsModule : Module() {
       }.start()
     }
 
-    // The system WebView's user agent, so JS can drop the "; wv" WebView marker
-    // that makes sites like Google treat Bit Browser as an embedded app.
-    Function("defaultUserAgent") {
-      val ctx = appContext.reactContext ?: return@Function ""
-      android.webkit.WebSettings.getDefaultUserAgent(ctx)
-    }
+    // The engine's own, as it is.
+    Function("defaultUserAgent") { org.mozilla.geckoview.GeckoSession.getDefaultUserAgent() }
   }
 }

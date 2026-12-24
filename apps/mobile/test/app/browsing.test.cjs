@@ -1,12 +1,20 @@
 // The things people do all day in a browser, against the real App.js.
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { start, S } = require('./harness.cjs')
+const { start, S, GECKO } = require('./harness.cjs')
 
 const A = 'https://a.example/'
 const B = 'https://b.example/x'
 let app
 const last = () => S.sources[S.sources.length - 1]
+// The page asked for `from` and should end up at `to`.
+const goesTo = async (from, to) => {
+  const ok = await app.tap(from)
+  if (!GECKO) return assert.deepEqual([ok, last()], [false, to])
+  // Firefox's engine goes on to the better address by itself.
+  assert.equal(ok, true)
+  assert.deepEqual(S.native.filter((x) => x[0] === 'move').at(-1), ['move', from, to])
+}
 
 test.before(async () => { app = await start() })
 test.beforeEach(async () => {
@@ -39,10 +47,9 @@ test('the same tracked link works every time', async () => {
   try {
     for (let i = 0; i < 3; i++) {
       skip += 20000
-      assert.equal(await app.tap(dirty), false)
-      assert.equal(S.sources.length, i + 1)
-      assert.equal(last(), 'https://c.example/p?id=1')
-      await app.load(last())
+      await goesTo(dirty, 'https://c.example/p?id=1')
+      assert.equal(S[GECKO ? 'native' : 'sources'].length, i + 1)
+      await app.load('https://c.example/p?id=1')
       await app.load(A)
     }
   } finally {
@@ -65,8 +72,7 @@ test('Stop always brings Reload back', async () => {
 })
 
 test('http-only sites open, and failed pages stay out of history', async () => {
-  assert.equal(await app.tap('http://old.example/'), false)
-  assert.equal(last(), 'https://old.example/')
+  await goesTo('http://old.example/', 'https://old.example/')
   await app.fail('https://old.example/', -6, 'net::ERR_CONNECTION_REFUSED')
   assert.equal(last(), 'http://old.example/')
   await app.flush(900)
@@ -171,6 +177,45 @@ test('unrelated changes do not redraw the browser', async () => {
   const before = S.render
   for (let i = 0; i < 10; i++) await app.act(async () => { app.store.update((s) => { s.linksCleaned = i }) })
   assert.ok(S.render - before <= 1, `redrew ${S.render - before} times`)
+})
+
+// ---------- windows and scripts (Firefox's engine) ----------
+
+test('a sign-in window gets a tab, is not loaded twice, and closing itself returns to its page', { skip: !GECKO }, async () => {
+  const opener = tabId(app.view())
+  for (const url of [B, 'about:blank']) {
+    await app.event('onOpenTab', { url, private: false, opener, window: 'w1' })
+    assert.equal(app.view().props.window, 'w1')
+    assert.deepEqual(S.sources, [], 'it is loading by itself already')
+    await app.act(async () => app.view().props.onWindowClose({ nativeEvent: {} }))
+    await app.flush()
+    assert.equal(S.webviews.length, 1)
+    assert.equal(tabId(app.view()), opener)
+  }
+  assert.deepEqual(S.native.filter((x) => x[0] !== 'forgetTab'), [])
+})
+
+test('every page gets the app’s scripts, and sites their own settings', { skip: !GECKO }, async () => {
+  const { setSite } = require('../../src/site-settings.js')
+  const ids = () => S.scripts.map((s) => s.id)
+  const find = (id) => S.scripts.find((s) => s.id === id)
+  assert.deepEqual(ids(), ['bridge', 'start', 'page', 'consent'])
+  await app.act(async () => { setSite(A, { autoconsent: false, desktop: true, fingerprint: false }); setSite(B, { textZoom: 130 }) })
+  assert.deepEqual(find('consent').excludeMatches, ['*://a.example/*', '*://www.a.example/*'])
+  assert.deepEqual(find('desktop').matches, ['*://a.example/*', '*://www.a.example/*'])
+  assert.deepEqual(S.engine.fingerprintOff, ['a.example'])
+  assert.equal(S.engine.textZoom, 100)
+  await app.load(B)
+  assert.equal(S.engine.textZoom, 130)
+  await app.act(async () => { setSite(A, { autoconsent: true, desktop: false, fingerprint: true }); setSite(B, { textZoom: 0 }) })
+  for (const s of S.scripts) new Function(s.code)
+})
+
+test('a file is saved with the copy the engine already has', { skip: !GECKO }, async () => {
+  await app.event('onDownload', { url: 'https://f.example/label.pdf', token: 'tok', mimetype: 'application/pdf', contentDisposition: '', pageUrl: A, tab: tabId(app.view()) })
+  await app.flush(50)
+  const [, url, , how] = S.native.find((x) => x[0] === 'fetch')
+  assert.deepEqual([url, how.token, how.referer], ['https://f.example/label.pdf', 'tok', A])
 })
 
 // ---------- long-press ----------

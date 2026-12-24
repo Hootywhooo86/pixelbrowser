@@ -1,6 +1,7 @@
 // Runs the real App.js in Node with the phone parts and the web view stubbed,
-// and replays web view events in the order react-native-webview 13.16.1 sends
-// them on Android. S collects what the app did.
+// and replays page events. S collects what the app did. Pages are shown by
+// Firefox's engine (src/GeckoWebView.js) unless BIT_TEST_ENGINE=webview, which
+// replays react-native-webview's instead, as on iPhone.
 const path = require('path')
 const fs = require('fs')
 const Module = require('module')
@@ -11,6 +12,7 @@ const babel = require('@babel/core')
 const React = require('react')
 global.IS_REACT_ACT_ENVIRONMENT = true
 
+const GECKO = process.env.BIT_TEST_ENGINE !== 'webview'
 const S = (global.STAT = { render: 0, native: [], sources: [], commands: [], webviews: [], injected: [], events: {}, back: null, mem: {}, alerts: [], kidsUrl: null })
 const comp = (n) => {
   const Component = React.forwardRef((p, r) => React.createElement(n, p, typeof p.children === 'function' ? p.children({ pressed: false }) : p.children))
@@ -36,6 +38,7 @@ const RN = new Proxy(
     PixelRatio: { get: () => 2.625, roundToNearestPixel: (x) => x, getFontScale: () => 1 },
     Dimensions: { get: () => ({ width: 390, height: 800 }), addEventListener: () => off },
     useWindowDimensions: () => ({ width: 390, height: 800, fontScale: 1, scale: 2.625 }),
+    processColor: (c) => c,
     useColorScheme: () => 'dark',
     AppState: { currentState: 'active', addEventListener: (_e, f) => ((S.appState = f), off) },
     Linking: { getInitialURL: async () => null, addEventListener: (_e, f) => ((S.link = f), off), openURL: async (u) => void S.native.push(['open', u]) },
@@ -79,6 +82,15 @@ const BitShields = {
   load: async () => ({}),
   cookieFor: () => '',
   flushCookies() {},
+  ...(GECKO && {
+    answerLoad: (id, ok) => (S.answers[id] = ok),
+    dropWindow: (w) => S.native.push(['dropWindow', w]),
+    setPageScripts: (json) => (S.scripts = JSON.parse(json)),
+    configureEngine: (textZoom, dark, autoplay, fingerprint, fingerprintOff) => (S.engine = { textZoom, dark, autoplay, fingerprint, fingerprintOff }),
+    moveLoad: (from, to) => S.native.push(['move', from, to]),
+    saveFile: async (id, token, url, referer, isPrivate, path) => (S.native.push(['fetch', url, path, { token, referer, isPrivate }]), { status: 200, headers: {}, size: 1 }),
+    cancelFile() {},
+  }),
   dial: (n) => (S.native.push(['dial', n]), true),
   openAppLink: (u) => (S.native.push(['app', u]), { opened: !/nothere/.test(u), fallback: /nothere/.test(u) ? 'https://fallback.example/' : null }),
 }
@@ -98,6 +110,7 @@ const generic = (n) =>
     construct: () => ({}),
   })
 
+S.answers = {}
 class WebView extends React.Component {
   constructor(p) {
     super(p)
@@ -122,11 +135,44 @@ class WebView extends React.Component {
   render() { return React.createElement('RNCWebView') }
 }
 
+// The engine's view, with its props and events told as react-native-webview's.
+let asks = 0
+class GeckoPage extends React.Component {
+  constructor(p) {
+    super(p)
+    const page = this
+    if (p.onLoadProgress) S.webviews.push((this.tab = {
+      get props() {
+        const q = page.props
+        return {
+          ...q, nativeID: q.tabName, incognito: q.privateTab, containerStyle: q.active ? {} : { display: 'none' }, forceDarkOn: S.engine.dark, style: { backgroundColor: q.pageColor },
+          onNavigationStateChange: (nativeEvent) => q.onNavigationStateChange({ nativeEvent }),
+          onShouldStartLoadWithRequest: (req) => {
+            const id = ++asks
+            q.onShouldStart({ nativeEvent: { id, ...req } })
+            return S.answers[id]
+          },
+        }
+      },
+    }))
+  }
+  inject(j) { return WebView.prototype.injectJavaScript.call(this, j) }
+  async reload() { S.commands.push('reload') }
+  async back() { S.commands.push('goBack') }
+  async forward() { S.commands.push('goForward') }
+  async stop() { S.commands.push('stop') }
+  async capture() { return 'file:///c/card.jpg' }
+  componentDidMount() { if (!this.props.window) S.sources.push(this.props.source.uri) }
+  componentDidUpdate(o) { WebView.prototype.componentDidUpdate.call(this, o) }
+  componentWillUnmount() { S.webviews = S.webviews.filter((x) => x !== this.tab) }
+  render() { return React.createElement('GeckoPage') }
+}
+
 const secrets = {}
 const stubs = {
   'react-native': RN,
   'react-native-webview': { WebView },
-  expo: { requireOptionalNativeModule: (n) => (n === 'BitShields' ? BitShields : null), registerRootComponent() {} },
+  expo: { requireNativeView: () => GeckoPage, requireOptionalNativeModule: (n) => (n === 'BitShields' ? BitShields : null), registerRootComponent() {} },
   'expo-font': { useFonts: () => [true, null] },
   '@react-native-async-storage/async-storage': {
     __esModule: true,
@@ -235,4 +281,4 @@ const field = () => r.root.findAll((n) => n.props.accessibilityLabel === 'Addres
   return api
 }
 
-module.exports = { start, S }
+module.exports = { start, S, GECKO }

@@ -189,6 +189,20 @@ object BitTabs {
     }
   }
 
+  // The new engine's tabs (GeckoPage), in the same files.
+
+  fun saveText(context: Context, key: String, text: String) {
+    if (!KEY.matches(key) || closed.contains(key) || text.length > MAX_STATE) return
+    write(dir(context), key, text.toByteArray())
+  }
+
+  fun readText(context: Context, key: String): String? {
+    if (!KEY.matches(key) || closed.contains(key)) return null
+    val bytes = fresh[key] ?: try { File(dir(context), key).takeIf { it.exists() }?.readBytes() } catch (e: Throwable) { null }
+    // Saved by the engine before this one: only the address is any use.
+    return bytes?.takeIf { it.isNotEmpty() && it[0] == '{'.code.toByte() }?.toString(Charsets.UTF_8)
+  }
+
   /** Disk thread. Oldest first, once there are too many. */
   private fun trim(dir: File) {
     val files = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: return
@@ -222,6 +236,7 @@ object BitTabs {
   fun clear(context: Context, done: (Boolean) -> Unit) {
     main.post {
       synchronized(tabs) { tabs.keys.toList() }.forEach { try { it.clearHistory() } catch (e: Throwable) {} }
+      GeckoPage.forgetHistory()
       fresh.clear()
       disk.execute {
         val dir = dir(context)

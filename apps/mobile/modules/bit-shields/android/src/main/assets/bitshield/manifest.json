@@ -1,0 +1,8 @@
+{
+  "manifest_version": 2,
+  "name": "Bit Shields",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "shield@bitbrowser.app" } },
+  "permissions": ["<all_urls>", "webRequest", "webRequestBlocking", "proxy", "geckoViewAddons", "nativeMessaging"],
+  "background": { "scripts": ["matcher.js", "shield.js", "background.js"], "persistent": true }
+}
